@@ -12,3 +12,9 @@ Choose the applicable failure scenarios. For time and sync, check concurrent com
 For UI, compare rendered captures with the named PNGs in `design/mockups/`. Judge visible hierarchy, proportions, spacing, color, state clarity, and interaction fidelity against the mockup and production design system. Exercise relevant light/dark, narrow/wide, empty/error, keyboard, focus, text scaling, and VoiceOver behavior. Verify actual native behavior for menu-bar or window changes. Use the screen specs for views without dedicated images. Explicitly identify when only source-level review was possible.
 
 Lead with actionable findings by severity. Include a file and line or specific screenshot/state, the failure a user encounters, and the expected behavior. Report verification gaps and say when there are no findings. A review request returns findings in chat. Edit or post them externally when requested.
+
+## GitHub status
+
+For review of a linked GitHub ticket, use `status: changes requested` for findings that block acceptance and `status: verified` when acceptance checks pass. Keep one status label and preserve unrelated labels. Verify the update. Close the issue when accepted work has landed and the user has authorized closure.
+
+Leave status unchanged for explicitly read-only requests.

@@ -12,3 +12,9 @@ Ask one focused question at a time. Start with the choice that unlocks the most 
 For UI, open the relevant mockup and anchor questions in visible flow and behavior. Walk real states such as first use, updating an entry during a running timer, narrow layouts, retry, or conflict. For contracts, use scenarios such as offline restart, concurrent starts, or a month-end report and export. Concentrate on the cases relevant to the ticket.
 
 Finish with agreed decisions, testable acceptance, and any real blockers. A grill session records a decision in chat. Apply changes to issues, docs, or code when the user requests that work.
+
+## GitHub status
+
+When grilling a linked GitHub ticket, check its current status first. Set `status: blocked` only when a consequential decision prevents progress. Once resolved, return unstarted and otherwise unblocked work to `status: ready`. Preserve unrelated labels and verify any update.
+
+Leave status unchanged for explicitly read-only requests.
