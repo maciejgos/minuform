@@ -128,3 +128,19 @@ Minuform is released under the **MIT License**. See [LICENSE](LICENSE) for the f
   <strong>minuform</strong><br />
   <sub>Make time for what matters.</sub>
 </p>
+
+## Local development
+
+Use Node.js 24 and npm. Install workspace dependencies with `npm ci`.
+
+| Command | Purpose |
+| --- | --- |
+| `npm run dev:web` | Start Next.js at http://localhost:3000. |
+| `npm run dev -w @minuform/desktop` | Preview the desktop frontend at http://127.0.0.1:5173. |
+| `npm run dev:desktop` | Launch the Tauri app on macOS with Rust and Xcode Command Line Tools installed. |
+| `npm run typecheck` | Check both TypeScript apps. |
+| `npm run build` | Build the Next.js app and Vite frontend. |
+
+The workspace currently opens a shared app shell on both surfaces. Domain, contracts, and server packages are reserved for the first product slice. The desktop bundle identifier is provisional and packaging is disabled pending a distribution decision.
+
+GitHub Actions runs [CI](.github/workflows/ci.yml) on pull requests and pushes to `main`. The Linux job type-checks both apps and builds their frontends. The macOS job builds the desktop frontend and checks the Tauri binary with embedded assets.
