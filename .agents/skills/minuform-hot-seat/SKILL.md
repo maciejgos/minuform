@@ -17,4 +17,4 @@ Finish with agreed decisions, testable acceptance, and any real blockers. A gril
 
 When grilling a linked GitHub ticket, check its current status first. Set `status: blocked` only when a consequential decision prevents progress. Once resolved, return unstarted and otherwise unblocked work to `status: ready`. Preserve unrelated labels and verify any update.
 
-Leave status unchanged for explicitly read-only requests.
+Apply each transition to the issue label and the Kanban card using the [Minuform GitHub workflow](../../../docs/GITHUB_WORKFLOW.md). For explicitly read-only requests, report status without editing it.

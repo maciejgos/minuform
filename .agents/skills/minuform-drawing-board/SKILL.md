@@ -15,4 +15,4 @@ Claim a ticket in GitHub only when the user requests a claim or assignment and t
 
 For a linked GitHub ticket, use one `status: …` label at a time and preserve other labels. Use `status: ready` for unstarted work with satisfied dependencies, `status: blocked` for unmet dependencies or a concrete blocker, and `status: later` for deferred scope. When the user asks to take ownership and begin work, set `status: in progress` when work starts. Base status on live evidence and verify the label change.
 
-Leave status unchanged for explicitly read-only requests.
+Apply each transition to the issue label and the Kanban card using the [Minuform GitHub workflow](../../../docs/GITHUB_WORKFLOW.md). For explicitly read-only requests, report status without editing it.

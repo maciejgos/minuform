@@ -17,4 +17,4 @@ Run `npm run typecheck` and `npm run build` for TypeScript changes. For native c
 
 For implementation of a linked GitHub ticket, set `status: in progress` as implementation starts, `status: blocked` for a concrete blocker, and `status: in review` when the change and verification evidence are available for review. Keep one status label and preserve unrelated labels. Verify each update.
 
-Leave status unchanged for explicitly read-only requests.
+Apply each transition to the issue label and the Kanban card using the [Minuform GitHub workflow](../../../docs/GITHUB_WORKFLOW.md). For explicitly read-only requests, report status without editing it.

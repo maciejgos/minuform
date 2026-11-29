@@ -17,4 +17,4 @@ Lead with actionable findings by severity. Include a file and line or specific s
 
 For review of a linked GitHub ticket, use `status: changes requested` for findings that block acceptance and `status: verified` when acceptance checks pass. Keep one status label and preserve unrelated labels. Verify the update. Close the issue when accepted work has landed and the user has authorized closure.
 
-Leave status unchanged for explicitly read-only requests.
+Apply each transition to the issue label and the Kanban card using the [Minuform GitHub workflow](../../../docs/GITHUB_WORKFLOW.md). For explicitly read-only requests, report status without editing it.
