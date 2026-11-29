@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minuform Proof Press"
+  short_description: "Review Minuform changes and visual fidelity"
+  default_prompt: "Use $minuform-proof-press to review this Minuform change."

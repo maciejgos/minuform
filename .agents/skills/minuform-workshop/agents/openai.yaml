@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minuform Workshop"
+  short_description: "Build and verify a Minuform product slice"
+  default_prompt: "Use $minuform-workshop to implement and verify this Minuform ticket."

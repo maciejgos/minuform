@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minuform Drawing Board"
+  short_description: "Take and scope a Minuform ticket"
+  default_prompt: "Use $minuform-drawing-board to take the next ready Minuform ticket."

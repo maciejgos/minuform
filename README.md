@@ -110,6 +110,8 @@ Backend, persistence, synchronization, deployment, and other implementation deta
 
 This roadmap expresses intent rather than release commitments.
 
+The [product backlog](docs/PRODUCT_BACKLOG.md) tracks release slices, dependencies, acceptance criteria, and the corresponding GitHub issues.
+
 ## Design philosophy
 
 Minuform draws on Bauhaus and modernist principles without becoming a decorative theme: bold hierarchy, disciplined geometry, purposeful color, and interactions that feel effortless. The goal is to create a time tracker you genuinely enjoy using.

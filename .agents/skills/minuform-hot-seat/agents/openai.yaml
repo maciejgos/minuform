@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minuform Hot Seat"
+  short_description: "Grill a Minuform decision one question at a time"
+  default_prompt: "Use $minuform-hot-seat to grill me on this Minuform decision."
