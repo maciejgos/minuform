@@ -13,6 +13,12 @@ Exercise the changed flow on the relevant surfaces. Capture the actual views bes
 
 Run `npm run typecheck` and `npm run build` for TypeScript changes. For native changes, build the desktop frontend before `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features custom-protocol` on macOS. Report what shipped in the working tree, the verification evidence, and remaining gaps.
 
+## Branch and delivery
+
+Before changing code for a linked issue, inspect the working tree and create a short-lived feature branch from the current remote default branch, such as `codex/mf-01-application-shell`. Reuse an existing branch for that issue. Preserve unrelated edits and use an isolated worktree if they would interfere.
+
+Use `$minuform-shipyard` when asked to commit, push, open a PR, or finish delivery.
+
 ## GitHub status
 
 For implementation of a linked GitHub ticket, set `status: in progress` as implementation starts, `status: blocked` for a concrete blocker, and `status: in review` when the change and verification evidence are available for review. Keep one status label and preserve unrelated labels. Verify each update.
