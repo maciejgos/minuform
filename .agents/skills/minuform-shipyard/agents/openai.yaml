@@ -1,0 +1,4 @@
+interface:
+  display_name: "Minuform Shipyard"
+  short_description: "Deliver a reviewed Minuform ticket"
+  default_prompt: "Use $minuform-shipyard to deliver this reviewed Minuform ticket."

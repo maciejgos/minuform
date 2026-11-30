@@ -14,6 +14,12 @@ The [Minuform - MVP board](https://github.com/users/maciejgos/projects/14/views/
 
 Use the live issue and delivery evidence to choose the transition. Review approval alone leaves the card in In review. If an issue has no card, add it to the board before setting its Status. Preserve unrelated issue labels and project fields. For explicitly read-only requests, report the status without editing it.
 
+## Branch and delivery
+
+Start implementation on a short-lived `codex/mf-NN-short-title` branch from the current remote default branch. Reuse the issue's branch for follow-up changes. Include the actual GitHub issue number in commits and link the PR with `Closes #N`. Use the PR to land the work on the default branch and delete the feature branch after merge when it is no longer needed.
+
+Use `$minuform-shipyard` to record acceptance evidence, deliver the PR, and reconcile dependent tickets after merge.
+
 ## Update and verify
 
 1. Resolve the issue by actual GitHub issue number and confirm its repository. Use `gh project view 14 --owner maciejgos --format json` for the project ID, `gh project field-list 14 --owner maciejgos --format json` for the Status field and option IDs, and `gh project item-list 14 --owner maciejgos --limit 100 --format json` for the card ID. If an issue is absent, confirm membership with a complete listing before using `gh project item-add 14 --owner maciejgos --url ISSUE_URL --format json`.
