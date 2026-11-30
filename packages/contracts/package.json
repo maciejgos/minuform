@@ -1,5 +1,12 @@
 {
   "name": "@minuform/contracts",
   "version": "0.1.0",
-  "private": true
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "exports": {
+    ".": "./src/v1.ts",
+    "./openapi.json": "./openapi.json"
+  }
 }

@@ -1,0 +1,11 @@
+.git
+.agents
+.codex
+**/node_modules
+**/.next
+**/dist
+**/target
+**/.env*
+**/*.tsbuildinfo
+.aws
+.DS_Store
