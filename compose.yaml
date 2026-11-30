@@ -1,0 +1,39 @@
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: minuform
+      POSTGRES_USER: minuform
+      POSTGRES_PASSWORD: minuform-local
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "minuform", "-d", "minuform"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+  migrate:
+    build:
+      context: .
+      target: base
+    command: ["npm", "run", "db:migrate", "-w", "@minuform/server"]
+    environment:
+      DATABASE_URL_UNPOOLED: postgresql://minuform:minuform-local@postgres:5432/minuform
+    depends_on:
+      postgres:
+        condition: service_healthy
+  web:
+    build:
+      context: .
+      target: development
+    environment:
+      DATABASE_URL: postgresql://minuform:minuform-local@postgres:5432/minuform
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+volumes:
+  postgres-data:

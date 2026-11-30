@@ -9,6 +9,7 @@
     "typecheck": "next typegen && tsc --noEmit"
   },
   "dependencies": {
+    "@minuform/contracts": "0.1.0",
     "@minuform/ui": "0.1.0",
     "next": "^16.0.0",
     "react": "^19.0.0",
