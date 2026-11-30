@@ -1,5 +1,5 @@
 import { AppShell } from "@minuform/ui";
 
-export default function HomePage() {
-  return <AppShell />;
+export default function TodayPage() {
+  return <AppShell destination="today" />;
 }
