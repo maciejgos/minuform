@@ -20,3 +20,17 @@ export interface WorkspaceMutation extends UpdateWorkspace {
 }
 
 export type WorkspaceMutationResult = { workspace: Workspace } | { error: ApiError };
+
+export interface AuthAccount {
+  userId: string;
+  workspaceId: string;
+}
+
+export interface DesktopCredentials extends AuthAccount {
+  accessToken: string;
+  refreshToken: string;
+}
+
+export type DesktopRefreshResult =
+  | ({ status: "active" } & DesktopCredentials)
+  | { status: "expired" | "revoked" };

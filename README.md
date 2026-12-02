@@ -78,7 +78,7 @@ AI is **optional**. Minuform must be excellent at tracking time with no AI enabl
 | macOS | Tauri 2, React, TypeScript |
 | Web | Next.js, React, TypeScript |
 | Design | Shared design tokens and components |
-| Authentication | Sign in with Apple first |
+| Authentication | Sign in with Google first |
 | AI assistant | OpenAI Agents SDK |
 | Agent extensibility | Agent Plugins — later exploration |
 | Infrastructure | Cloud-agnostic by design |
@@ -89,7 +89,7 @@ Backend, persistence, synchronization, deployment, and other implementation deta
 
 ### 01 — Foundation
 - [ ] Shared design system and application foundations
-- [ ] Sign in with Apple
+- [ ] Sign in with Google
 - [ ] Clients, projects, and tasks
 - [ ] Core timer and manual time entries
 

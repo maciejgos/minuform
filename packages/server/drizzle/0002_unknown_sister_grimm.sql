@@ -1,0 +1,1 @@
+ALTER TABLE "desktop_refresh_tokens" ADD COLUMN "operation_hash" text;

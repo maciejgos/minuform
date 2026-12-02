@@ -12,7 +12,11 @@
   "app": {
     "windows": [{ "label": "main", "title": "Minuform", "width": 960, "height": 680 }]
   },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["minuform"] } }
+  },
   "bundle": {
-    "active": false
+    "active": false,
+    "icon": ["icons/icon.icns", "icons/icon.png"]
   }
 }

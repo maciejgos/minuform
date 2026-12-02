@@ -1,4 +1,4 @@
-import { check, integer, jsonb, pgTable, primaryKey, text, uuid } from "drizzle-orm/pg-core";
+import { check, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { WorkspaceMutationResult } from "@minuform/contracts";
 
@@ -19,3 +19,41 @@ export const workspaceMutations = pgTable("workspace_mutations", {
   fingerprint: text().notNull(),
   result: jsonb().$type<WorkspaceMutationResult>().notNull(),
 }, table => [primaryKey({ columns: [table.workspaceId, table.key] })]);
+
+export const identities = pgTable("identities", {
+  issuer: text().notNull(),
+  subject: text().notNull(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+}, table => [primaryKey({ columns: [table.issuer, table.subject] })]);
+
+export const loginAttempts = pgTable("login_attempts", {
+  stateHash: text("state_hash").primaryKey(),
+  browserHash: text("browser_hash").notNull(),
+  nonce: text().notNull(),
+  challenge: text(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
+export const desktopCodes = pgTable("desktop_codes", {
+  hash: text().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  challenge: text().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+});
+
+export const sessions = pgTable("sessions", {
+  id: uuid().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: text().$type<"web" | "desktop">().notNull(),
+  accessHash: text("access_hash").notNull().unique(),
+  accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }).notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
+
+export const desktopRefreshTokens = pgTable("desktop_refresh_tokens", {
+  hash: text().primaryKey(),
+  sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+  usedAt: timestamp("used_at", { withTimezone: true }),
+  operationHash: text("operation_hash"),
+});

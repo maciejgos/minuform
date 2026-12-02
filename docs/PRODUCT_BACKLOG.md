@@ -1,6 +1,6 @@
 # Minuform product backlog
 
-The first release should replace a consultant’s manual tracker for a full billing period. The path runs from Apple sign-in and the first project to recording on macOS, recovering offline work, reviewing it on web, and exporting an accurate monthly timesheet.
+The first release should replace a consultant’s manual tracker for a full billing period. The path runs from Google sign-in and the first project to recording on macOS, recovering offline work, reviewing it on web, and exporting an accurate monthly timesheet.
 
 The shared shell, workspace packages, and CI are already scaffolded. P0 covers the personal-use MVP, P1 covers the later optional reviewer, and P2 covers ecosystem and hardware exploration. Dependencies identify the work each ticket needs before its acceptance checks can pass. Proposed contracts, billing conventions, and distribution choices remain subject to the release scenarios.
 
@@ -39,11 +39,21 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 - [ ] Establish versioned OpenAPI conventions, typed errors, stable IDs, record versions, idempotency, Drizzle migrations, and workspace-scoped PostgreSQL access. Keep services and pure rules in their designated packages.
 - [ ] Select independent PostgreSQL hosting. Verify clean migrations, pooled connectivity, cross-workspace isolation, and a portable Node deployment path.
 
+### MF-24 · Sign in with the same Google account on Mac and web
+
+**GitHub** [#27](https://github.com/maciejgos/minuform/issues/27)
+
+**Priority** P0 · **Depends on** MF-02 · **Source** PRD FR-01, FR-11, §12
+
+- [ ] Verify Google tokens server-side and provision one workspace per verified issuer and subject.
+- [ ] Share secure web sessions and the native verifier-bound exchange and Keychain flow. Keep Apple sign-in hidden until MF-03 resumes.
+- [ ] Verify the same real account across Mac and web, cancellation, expiry, replay, revocation, and isolation.
+
 ### MF-03 · Sign in with the same Apple account on Mac and web
 
 **GitHub** [#3](https://github.com/maciejgos/minuform/issues/3)
 
-**Priority** P0 · **Depends on** MF-02 · **Source** PRD FR-01, FR-11, §12
+**Priority** Later · **Depends on** MF-02 · **Source** PRD FR-01, FR-11, §12
 
 - [ ] Choose and document the Apple integration. Verify provider tokens server-side, map immutable issuer/subject to an identity, and create the personal workspace transactionally. Support Apple private relay.
 - [ ] Implement secure web cookies and CSRF protections, plus the desktop browser flow with a short-lived, verifier-bound, single-use app code and rotated refresh credentials stored in Keychain.
@@ -53,7 +63,7 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 
 **GitHub** [#4](https://github.com/maciejgos/minuform/issues/4)
 
-**Priority** P0 · **Depends on** MF-01, MF-02, MF-03 · **Source** PRD FR-03, FR-09
+**Priority** P0 · **Depends on** MF-01, MF-02, MF-24 · **Source** PRD FR-03, FR-09
 
 - [ ] Provide contextual client/project management with create, edit, search, and archive. A project may stand alone, have a description and optional rate/currency, and set default billable behavior. Tasks remain optional and belong to the selected project.
 - [ ] Archive makes work unavailable for new tracking while preserving historical labels and relationships. Server validates ownership and nesting and rejects stale writes.
@@ -65,9 +75,9 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 
 **GitHub** [#5](https://github.com/maciejgos/minuform/issues/5)
 
-**Priority** P0 · **Depends on** MF-01, MF-03, MF-04 · **Source** PRD FR-01–02, §15
+**Priority** P0 · **Depends on** MF-01, MF-24, MF-04 · **Source** PRD FR-01–02, §15
 
-- [ ] Reproduce the welcome reference’s split composition, restrained geometry, and clear action. Use the canonical brand and official Apple control. Stack gracefully at narrow widths and handle pending, canceled, and retry states.
+- [ ] Reproduce the welcome reference’s split composition, restrained geometry, and clear action. Use the canonical brand and official Google control. Stack gracefully at narrow widths and handle pending, canceled, and retry states.
 - [ ] Route new users through a short first-project form with optional client, currency, and rate. Preserve input on failure. Returning users go directly to Today.
 - [ ] Verify new and returning users land in Today with the correct workspace and project. MF-19 verifies the full first-timer journey and its one-minute target.
 
@@ -77,7 +87,7 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 
 **GitHub** [#6](https://github.com/maciejgos/minuform/issues/6)
 
-**Priority** P0 · **Depends on** MF-02, MF-03, MF-04 · **Source** PRD FR-04, §§11, 13
+**Priority** P0 · **Depends on** MF-02, MF-24, MF-04 · **Source** PRD FR-04, §§11, 13
 
 - [ ] Implement start, pause, resume, stop, and atomic project switch with work segments, one authoritative online slot per user, and idempotent completion. Replaying stop returns the same entry.
 - [ ] Persist desktop mutations in account-scoped SQLite through Rust. Rebuild elapsed from persisted state after restart or wake, exclude paused time, and preserve the journal with editable recovery for inconsistent clocks.
@@ -169,7 +179,7 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 
 **GitHub** [#15](https://github.com/maciejgos/minuform/issues/15)
 
-**Priority** P0 · **Depends on** MF-01, MF-03, MF-08, MF-12, MF-15 · **Source** PRD FR-05, FR-11, §12
+**Priority** P0 · **Depends on** MF-01, MF-24, MF-08, MF-12, MF-15 · **Source** PRD FR-05, FR-11, §12
 
 - [ ] Group account, timezone, currency and hourly-rate defaults, system/light/dark, and menu-bar display preferences. Apply workspace settings consistently and keep native-only controls on macOS.
 - [ ] Provide data export, session management, sign-out, and confirmed account deletion. Revoke credentials, protect pending local work, and document deletion and backup semantics.
@@ -213,9 +223,9 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 
 **GitHub** [#18](https://github.com/maciejgos/minuform/issues/18)
 
-**Priority** P0 · **Depends on** MF-02, MF-03, MF-12, MF-14 · **Source** PRD §§10, 12–13, 17–18
+**Priority** P0 · **Depends on** MF-02, MF-24, MF-12, MF-14 · **Source** PRD §§10, 12–13, 17–18
 
-- [ ] Choose App Store or notarized direct distribution, finalize the bundle identifier, and exercise signing, packaging, and Apple callback registration in an installable candidate.
+- [ ] Choose App Store or notarized direct distribution, finalize the bundle identifier, and exercise signing, packaging, and Google callback registration in an installable candidate.
 - [ ] Deploy the web/API with secure environment configuration, independent PostgreSQL, migration execution, and backup/restore verification. Document how to run the same application on a compatible Node host.
 - [ ] Resolve or document launch dependencies for name/domain clearance and hosted-service terms or privacy disclosures as appropriate to the initial distribution.
 
@@ -225,7 +235,7 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 
 **Priority** P0 · **Depends on** MF-05, MF-08, MF-10, MF-13, MF-14, MF-17, MF-18 · **Source** PRD §§9, 13, 15, 18
 
-- [ ] Run one account from Apple sign-in through a rated project, Mac window and menu-bar tracking, offline restart, cross-device reconciliation, historical correction, reports, and monthly CSV on actual release candidates.
+- [ ] Run one account from Google sign-in through a rated project, Mac window and menu-bar tracking, offline restart, cross-device reconciliation, historical correction, reports, and monthly CSV on actual release candidates.
 - [ ] Compare screenshots against the welcome, Today light/dark, History, Reports, and popover references. Check keyboard shortcuts, VoiceOver, contrast, reduced motion, text scaling, and narrow layouts on critical flows.
 - [ ] Check first-use and manual-entry timings, retry and conflict coverage, and a representative billing period. Capture acceptance evidence and resolve any data-loss, billing, or critical usability defects before release.
 

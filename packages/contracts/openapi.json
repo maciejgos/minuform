@@ -3,7 +3,7 @@
   "info": {
     "title": "Minuform workspace API (draft)",
     "version": "1.0.0-draft",
-    "description": "Proposed workspace operations for contract review. Implementation of the authenticated HTTP operations is scheduled for MF-03. UUIDs are stable across retries and versions are positive, increasing integers."
+    "description": "Proposed workspace operations for contract review. UUIDs are stable across retries and versions are positive, increasing integers."
   },
   "x-status": "draft",
   "paths": {
@@ -28,6 +28,7 @@
           "200": { "$ref": "#/components/responses/Workspace" },
           "400": { "$ref": "#/components/responses/Error" },
           "401": { "$ref": "#/components/responses/Error" },
+          "403": { "$ref": "#/components/responses/Error" },
           "404": { "$ref": "#/components/responses/Error" },
           "409": { "$ref": "#/components/responses/Error" }
         }
@@ -35,10 +36,14 @@
     }
   },
   "components": {
+    "securitySchemes": {
+      "webSession": { "type": "apiKey", "in": "cookie", "name": "__Host-minuform-session" },
+      "desktopSession": { "type": "http", "scheme": "bearer" }
+    },
     "responses": {
       "Workspace": {
         "description": "The workspace. A retry returns the original result.",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Workspace" } } }
+        "content": { "application/json": { "schema": { "type": "object", "required": ["workspace"], "properties": { "workspace": { "$ref": "#/components/schemas/Workspace" } } } } }
       },
       "Error": {
         "description": "Typed error. An inaccessible workspace is reported as not found.",

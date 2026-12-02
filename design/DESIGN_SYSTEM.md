@@ -40,4 +40,4 @@ These values come from the final gallery source. Production semantic tokens must
 - **Editor.** Use a detail panel where space allows and a focused full-width view on narrow screens. Associate inline errors with fields, preserve typed input during retry, and restore focus when closing.
 - **Reports.** Use a baseline, restrained bars and a single coral highlight. Pair every chart with readable numeric values or an accessible table. Show currency with estimated value.
 - **Status and input.** Keep keyboard focus visible. Label icon actions for VoiceOver. Announce save, timer state and sync results politely. Respect reduced motion. Reserve prominent feedback for actions requiring attention.
-- **Sign-in.** Use the official Apple-branded control in production. Keep the remaining sign-in surface quiet and place errors near the action.
+- **Sign-in.** Use the official Google-branded control in production. Keep the remaining sign-in surface quiet and place errors near the action.

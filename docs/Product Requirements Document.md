@@ -94,15 +94,15 @@ Multi-user collaboration is explicitly outside the MVP.
 
 **Priority: P0**
 
-- Sign in with Apple is the initial authentication provider.
+- Sign in with Google is the initial authentication provider.
 - Authentication is available on macOS and the web.
 - Both platforms use the same user identity.
 - Sessions persist securely.
 - Users can sign out and revoke sessions.
-- Apple private relay addresses are supported.
+- Sign in with Apple is deferred to MF-03.
 - Application identities are associated with immutable provider identifiers rather than email alone.
 
-**Acceptance criteria:** A user can sign in to both applications with the same Apple account and access the same workspace.
+**Acceptance criteria:** A user can sign in to both applications with the same Google account and access the same workspace.
 
 ### FR-02 — Onboarding
 
@@ -110,7 +110,7 @@ Multi-user collaboration is explicitly outside the MVP.
 
 The first-run experience contains three stages:
 
-1. Sign in with Apple.
+1. Sign in with Google.
 2. Create a first project, optionally providing a client and hourly rate.
 3. Begin tracking.
 
@@ -446,7 +446,7 @@ Approved historical records must remain auditable.
 
 ## 12. Security and privacy
 
-- Verify Apple identity tokens server-side.
+- Verify provider identity tokens server-side.
 - Apply authorization on every API operation.
 - Keep provider credentials and model API keys off the client.
 - Store secrets in secure platform or server-side storage.
@@ -525,7 +525,7 @@ Broader adoption and retention targets should be established only after user tes
 
 ### Milestone 1 — Core personal tracker
 
-Apple authentication, onboarding, projects, time entries, desktop timer, menu bar, local storage, cloud synchronization, web access, rates, Reports, and CSV export.
+Google authentication, onboarding, projects, time entries, desktop timer, menu bar, local storage, cloud synchronization, web access, rates, Reports, and CSV export.
 
 ### Milestone 2 — Refinement
 
@@ -547,7 +547,7 @@ Only after evidence of demand: collaborative workspaces, more platforms, advance
 
 Before implementation, resolve:
 
-1. Exact Apple authentication/session library and native desktop sign-in integration.
+1. Exact Google authentication/session library and native desktop sign-in integration.
 2. PostgreSQL hosting provider.
 3. Validate the proposed synchronization protocol and conflict handling in the architecture.
 4. Validate the proposed CSV and billing conventions against a real billing period.
@@ -560,7 +560,7 @@ Before implementation, resolve:
 
 The initial release is accepted when one individual can:
 
-1. Sign in with Apple on macOS and web.
+1. Sign in with Google on macOS and web.
 2. Create a client and project with an hourly rate.
 3. Record time through the macOS window and menu bar.
 4. Continue recording without connectivity.
