@@ -38,6 +38,7 @@ pub async fn catalog_request(
     app: AppHandle,
     state: State<'_, AuthState>,
     request: CatalogRequest,
+    workspace_id: String,
 ) -> Result<Value, &'static str> {
     let mut auth = state.lock().await;
     let (account, online) = match auth.status().await? {
@@ -45,6 +46,9 @@ pub async fn catalog_request(
         AuthView::Offline { account } | AuthView::Expired { account } => (account, false),
         _ => return Err("Sign in to access Projects."),
     };
+    if account.workspace_id != workspace_id {
+        return Err("Workspace changed. Sign in again to continue.");
+    }
     let origin = auth_origin()?;
     let scope = format!(
         "{}:{}",

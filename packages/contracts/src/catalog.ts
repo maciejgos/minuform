@@ -12,8 +12,17 @@ export type CatalogFields =
 
 export type CatalogRecord = CatalogFields & { id: string; version: number; effectiveAt: string };
 export type CatalogMutation = CatalogFields & { id: string; expectedVersion: number };
+export type FirstProjectMutation = {
+  firstProject: true;
+  id: string;
+  name: string;
+  clientId: string | null;
+  newClient: { id: string; name: string } | null;
+  rate: HourlyRate | null;
+};
+
 export type CatalogError = {
-  code: "validation" | "unauthenticated" | "forbidden" | "not_found" | "stale_version" | "idempotency_conflict";
+  code: "validation" | "unauthenticated" | "forbidden" | "not_found" | "stale_version" | "idempotency_conflict" | "onboarding_complete";
   message: string;
 };
 
@@ -22,5 +31,5 @@ export type CatalogMutationResponse = { record: CatalogRecord; records: CatalogR
 
 export type CatalogRequest =
   | { method: "GET" }
-  | { method: "PUT"; body: CatalogMutation; key: string };
+  | { method: "PUT"; body: CatalogMutation | FirstProjectMutation; key: string };
 export type CatalogTransport = (request: CatalogRequest) => Promise<CatalogResponse | CatalogMutationResponse>;

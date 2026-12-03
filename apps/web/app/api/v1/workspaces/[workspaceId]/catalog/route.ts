@@ -3,7 +3,7 @@ import { getCatalogService, requestAccount, sameOrigin } from "../../../../../au
 
 type Context = { params: Promise<{ workspaceId: string }> };
 const statuses: Record<CatalogError["code"], number> = {
-  unauthenticated: 401, forbidden: 403, not_found: 404, validation: 400, stale_version: 409, idempotency_conflict: 409,
+  unauthenticated: 401, forbidden: 403, not_found: 404, validation: 400, stale_version: 409, idempotency_conflict: 409, onboarding_complete: 409,
 };
 
 function response(result: { error: CatalogError } | { records: unknown[] }) {

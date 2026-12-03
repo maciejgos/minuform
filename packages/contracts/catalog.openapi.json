@@ -15,11 +15,11 @@
       },
       "put": {
         "operationId": "saveCatalogRecord",
-        "description": "Create with expectedVersion zero, or update with the current version. A retry of the same key and payload returns the original record and a current catalog.",
+        "description": "Create with expectedVersion zero, update with the current version, or atomically save a first project and optional new client. The first valid project creation completes onboarding, including when that project is subsequently archived. A retry of the same key and payload returns the original record and a current catalog.",
         "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }],
         "requestBody": {
           "required": true,
-          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CatalogMutation" } } }
+          "content": { "application/json": { "schema": { "oneOf": [{ "$ref": "#/components/schemas/CatalogMutation" }, { "$ref": "#/components/schemas/FirstProjectMutation" }] } } }
         },
         "responses": {
           "200": {
@@ -51,7 +51,7 @@
           "type": "object",
           "required": ["code", "message"],
           "properties": {
-            "code": { "enum": ["validation", "unauthenticated", "forbidden", "not_found", "stale_version", "idempotency_conflict"] },
+            "code": { "enum": ["validation", "unauthenticated", "forbidden", "not_found", "stale_version", "idempotency_conflict", "onboarding_complete"] },
             "message": { "type": "string" }
           }
         } }
@@ -84,6 +84,25 @@
           "expectedVersion": { "type": "integer", "minimum": 0, "maximum": 2147483646 }
         }
       }]
+    },
+    "FirstProjectMutation": {
+      "type": "object",
+      "required": ["firstProject", "id", "name", "clientId", "newClient", "rate"],
+      "properties": {
+        "firstProject": { "const": true },
+        "id": { "type": "string", "format": "uuid" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "clientId": { "type": ["string", "null"], "format": "uuid", "description": "Use null when creating a client." },
+        "newClient": {
+          "type": ["object", "null"],
+          "required": ["id", "name"],
+          "properties": {
+            "id": { "type": "string", "format": "uuid" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 }
+          }
+        },
+        "rate": { "$ref": "#/components/schemas/OptionalHourlyRate" }
+      }
     },
     "CatalogFields": {
       "oneOf": [

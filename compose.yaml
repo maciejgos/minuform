@@ -30,6 +30,9 @@ services:
       target: development
     environment:
       DATABASE_URL: postgresql://minuform:minuform-local@postgres:5432/minuform
+      MINUFORM_PUBLIC_ORIGIN: ${MINUFORM_PUBLIC_ORIGIN:-http://localhost:3000}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
     ports:
       - "127.0.0.1:3000:3000"
     depends_on:

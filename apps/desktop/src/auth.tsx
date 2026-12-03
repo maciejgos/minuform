@@ -10,7 +10,7 @@ type AuthStatus =
   | { status: "failed"; message: string };
 
 export function DesktopAuth({ children }: {
-  children: (controls: ReactNode, account: Account) => ReactNode;
+  children: (controls: ReactNode, account: Account, offline: boolean) => ReactNode;
 }) {
   const [{ view, revokedSession }, setView] = useReducer(
     (current: { view?: AuthStatus; revokedSession: boolean }, next: AuthStatus) => ({
@@ -148,6 +148,7 @@ export function DesktopAuth({ children }: {
         {message && <p className="shell-account-feedback" role="status">{message}</p>}
       </div>,
       view.account,
+      view.status !== "active",
     );
   }
 

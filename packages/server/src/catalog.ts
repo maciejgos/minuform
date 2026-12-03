@@ -88,8 +88,25 @@ export function catalogService(db: Database) {
         return error("validation", "Invalid catalog request");
       }
       const body = input as Record<string, unknown>;
-      const { id: rawId, expectedVersion } = body;
-      const fields = parseFields(body);
+      const firstProject = body.firstProject === true;
+      const expectedVersion = firstProject ? 0 : body.expectedVersion;
+      const rawId = body.id;
+      const clientInput = firstProject && body.newClient !== null ? body.newClient : null;
+      let newClient: { id: string; fields: Extract<CatalogFields, { kind: "client" }> } | undefined;
+      if (clientInput !== null) {
+        if (!clientInput || typeof clientInput !== "object" || !("id" in clientInput)
+          || typeof clientInput.id !== "string" || !uuid.test(clientInput.id)
+          || !("name" in clientInput) || body.clientId !== null) {
+          return error("validation", "Choose an existing client or enter a new client name.");
+        }
+        const clientFields = parseFields({ kind: "client", name: clientInput.name, archived: false });
+        if (clientFields?.kind !== "client") return error("validation", "Check the client name.");
+        newClient = { id: clientInput.id.toLowerCase(), fields: clientFields };
+      }
+      const fields = parseFields(firstProject ? {
+        kind: "project", name: body.name, archived: false, description: "",
+        clientId: newClient?.id ?? body.clientId, rate: body.rate, billable: true,
+      } : body);
       if (!fields || typeof rawId !== "string" || !uuid.test(rawId) || typeof expectedVersion !== "number"
         || !Number.isInteger(expectedVersion) || expectedVersion < 0 || expectedVersion >= 2_147_483_647) {
         return error("validation", "Check the name, relationships and rate.");
@@ -98,7 +115,11 @@ export function catalogService(db: Database) {
       if ((fields.kind === "workspace_rate") !== (id === workspaceId.toLowerCase())) {
         return error("validation", "Invalid catalog record ID");
       }
-      const fingerprint = JSON.stringify([id, expectedVersion, fields]);
+      if (newClient && (newClient.id === id || newClient.id === workspaceId.toLowerCase())) {
+        return error("validation", "Invalid client record ID");
+      }
+      const fingerprint = JSON.stringify(firstProject
+        ? [id, expectedVersion, fields, newClient ?? null] : [id, expectedVersion, fields]);
       return db.transaction(async tx => {
         // Serialize catalog writes and validation against parent records within each workspace.
         const [workspace] = await tx.select({ id: workspaces.id }).from(workspaces).where(scope(actorId, workspaceId)).for("update");
@@ -109,11 +130,27 @@ export function catalogService(db: Database) {
         const records = await recordsAt(tx, workspace.id);
         if (replay) return { record: replay.record, records };
 
+        // Archived projects also count. Catalog records are never deleted.
+        if (firstProject && records.some(record => record.kind === "project")) {
+          return error("onboarding_complete", "A first project already exists in this workspace.");
+        }
+
         const current = records.find(record => record.id === id);
         if ((current?.version ?? 0) !== expectedVersion) return error("stale_version", "This item changed. Reload the list and review your changes.");
+        if (newClient && records.some(record => record.id === newClient.id)) {
+          return error("stale_version", "This client ID has already been used.");
+        }
         if ((current && current.kind !== fields.kind) || (!current && "archived" in fields && fields.archived)
-          || !validRelationship(fields, current, records)) {
+          || (!newClient && !validRelationship(fields, current, records))) {
           return error("validation", "Choose a valid client or project in this workspace.");
+        }
+
+        if (newClient) {
+          const [client] = await tx.insert(catalogRevisions).values({
+            workspaceId: workspace.id, id: newClient.id, version: 1, fields: newClient.fields,
+            effectiveAt: sql`date_trunc('milliseconds', clock_timestamp())`,
+          }).returning();
+          records.push({ id: client.id, version: 1, effectiveAt: client.effectiveAt.toISOString(), ...newClient.fields });
         }
 
         const version = expectedVersion + 1;

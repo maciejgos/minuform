@@ -73,3 +73,10 @@ export async function requireWebAccount() {
 export function getCatalogService() {
   return catalogService(getDatabase());
 }
+
+export async function requireOnboardedWebAccount() {
+  const account = await requireWebAccount();
+  const catalog = await getCatalogService().list(account.userId, account.workspaceId);
+  if ("records" in catalog && !catalog.records.some(record => record.kind === "project")) redirect("/");
+  return account;
+}
