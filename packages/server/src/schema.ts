@@ -1,6 +1,6 @@
 import { check, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { WorkspaceMutationResult } from "@minuform/contracts";
+import type { CatalogFields, CatalogRecord, WorkspaceMutationResult } from "@minuform/contracts";
 
 export const users = pgTable("users", {
   id: uuid().primaryKey(),
@@ -57,3 +57,21 @@ export const desktopRefreshTokens = pgTable("desktop_refresh_tokens", {
   usedAt: timestamp("used_at", { withTimezone: true }),
   operationHash: text("operation_hash"),
 });
+
+export const catalogRevisions = pgTable("catalog_revisions", {
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  id: uuid().notNull(),
+  version: integer().notNull(),
+  effectiveAt: timestamp("effective_at", { withTimezone: true }).notNull(),
+  fields: jsonb().$type<CatalogFields>().notNull(),
+}, table => [
+  primaryKey({ columns: [table.workspaceId, table.id, table.version] }),
+  check("catalog_version_positive", sql`${table.version} > 0`),
+]);
+
+export const catalogMutations = pgTable("catalog_mutations", {
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  key: uuid().notNull(),
+  fingerprint: text().notNull(),
+  record: jsonb().$type<CatalogRecord>().notNull(),
+}, table => [primaryKey({ columns: [table.workspaceId, table.key] })]);

@@ -1,0 +1,141 @@
+{
+  "paths": {
+    "/workspaces/{workspaceId}/catalog": {
+      "parameters": [{ "name": "workspaceId", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+      "get": {
+        "operationId": "getCatalog",
+        "responses": {
+          "200": {
+            "description": "Current catalog, including archived records.",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Catalog" } } }
+          },
+          "401": { "$ref": "#/components/responses/CatalogError" },
+          "404": { "$ref": "#/components/responses/CatalogError" }
+        }
+      },
+      "put": {
+        "operationId": "saveCatalogRecord",
+        "description": "Create with expectedVersion zero, or update with the current version. A retry of the same key and payload returns the original record and a current catalog.",
+        "parameters": [{ "name": "Idempotency-Key", "in": "header", "required": true, "schema": { "type": "string", "format": "uuid" } }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CatalogMutation" } } }
+        },
+        "responses": {
+          "200": {
+            "description": "Saved record and current catalog.",
+            "content": { "application/json": { "schema": {
+              "allOf": [{ "$ref": "#/components/schemas/Catalog" }, {
+                "type": "object",
+                "required": ["record"],
+                "properties": { "record": { "$ref": "#/components/schemas/CatalogRecord" } }
+              }]
+            } } }
+          },
+          "400": { "$ref": "#/components/responses/CatalogError" },
+          "401": { "$ref": "#/components/responses/CatalogError" },
+          "403": { "$ref": "#/components/responses/CatalogError" },
+          "404": { "$ref": "#/components/responses/CatalogError" },
+          "409": { "$ref": "#/components/responses/CatalogError" }
+        }
+      }
+    }
+  },
+  "responses": {
+    "CatalogError": {
+      "description": "Catalog validation, access, or concurrency error.",
+      "content": { "application/json": { "schema": {
+        "type": "object",
+        "required": ["error"],
+        "properties": { "error": {
+          "type": "object",
+          "required": ["code", "message"],
+          "properties": {
+            "code": { "enum": ["validation", "unauthenticated", "forbidden", "not_found", "stale_version", "idempotency_conflict"] },
+            "message": { "type": "string" }
+          }
+        } }
+      } } }
+    }
+  },
+  "schemas": {
+    "Catalog": {
+      "type": "object",
+      "required": ["records"],
+      "properties": { "records": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogRecord" } } }
+    },
+    "CatalogRecord": {
+      "allOf": [{ "$ref": "#/components/schemas/CatalogFields" }, {
+        "type": "object",
+        "required": ["id", "version", "effectiveAt"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "version": { "type": "integer", "minimum": 1, "maximum": 2147483647 },
+          "effectiveAt": { "type": "string", "format": "date-time" }
+        }
+      }]
+    },
+    "CatalogMutation": {
+      "allOf": [{ "$ref": "#/components/schemas/CatalogFields" }, {
+        "type": "object",
+        "required": ["id", "expectedVersion"],
+        "properties": {
+          "id": { "type": "string", "format": "uuid", "description": "Record ID. For workspace_rate, use the workspace ID." },
+          "expectedVersion": { "type": "integer", "minimum": 0, "maximum": 2147483646 }
+        }
+      }]
+    },
+    "CatalogFields": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["kind", "name", "archived"],
+          "properties": {
+            "kind": { "const": "client" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "archived": { "type": "boolean" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "name", "archived", "clientId", "description", "billable", "rate"],
+          "properties": {
+            "kind": { "const": "project" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "archived": { "type": "boolean" },
+            "clientId": { "type": ["string", "null"], "format": "uuid" },
+            "description": { "type": "string", "maxLength": 2000 },
+            "billable": { "type": "boolean" },
+            "rate": { "$ref": "#/components/schemas/OptionalHourlyRate" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "name", "archived", "projectId"],
+          "properties": {
+            "kind": { "const": "task" },
+            "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+            "archived": { "type": "boolean" },
+            "projectId": { "type": "string", "format": "uuid" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["kind", "rate"],
+          "properties": {
+            "kind": { "const": "workspace_rate" },
+            "rate": { "$ref": "#/components/schemas/OptionalHourlyRate" }
+          }
+        }
+      ]
+    },
+    "OptionalHourlyRate": {
+      "type": ["object", "null"],
+      "required": ["hourlyMinor", "currency"],
+      "properties": {
+        "hourlyMinor": { "type": "integer", "minimum": 0, "maximum": 9007199254740991 },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$", "description": "ISO 4217 currency supported by Minuform." }
+      }
+    }
+  }
+}

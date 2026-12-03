@@ -1,4 +1,5 @@
 mod auth;
+mod catalog;
 
 fn main() {
     tauri::Builder::default()
@@ -13,7 +14,8 @@ fn main() {
             auth::auth_begin,
             auth::auth_cancel,
             auth::auth_status,
-            auth::auth_sign_out
+            auth::auth_sign_out,
+            catalog::catalog_request
         ])
         .run(tauri::generate_context!())
         .expect("could not run Minuform");

@@ -4,5 +4,5 @@ import { SignOut } from "./sign-out";
 
 export default async function TodayPage() {
   await requireWebAccount();
-  return <AppShell destination="today" headingAction={<SignOut />} />;
+  return <AppShell projectsLink destination="today" headingAction={<SignOut />} />;
 }
