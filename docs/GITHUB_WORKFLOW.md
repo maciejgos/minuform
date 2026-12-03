@@ -16,7 +16,7 @@ Use the live issue and delivery evidence to choose the transition. Review approv
 
 ## Branch and delivery
 
-Start implementation on a short-lived `codex/mf-NN-short-title` branch from the current remote default branch. Reuse the issue's branch for follow-up changes. Include the actual GitHub issue number in commits and link the PR with `Closes #N`. Use the PR to land the work on the default branch and delete the feature branch after merge when it is no longer needed.
+Implement in a dedicated issue worktree. Reuse the issue's worktree for follow-up changes. Start a new worktree at the current remote default branch with a detached HEAD, or at the existing issue branch if it contains prior work. For delivery, create or reuse the short-lived `codex/mf-NN-short-title` branch in the issue worktree. Include the actual GitHub issue number in commits and link the PR with `Closes #N`. Use the PR to land the work on the default branch. After merge, remove the issue worktree and delete the feature branch when they are no longer needed.
 
 Use `$minuform-shipyard` to record acceptance evidence, deliver the PR, and reconcile dependent tickets after merge.
 

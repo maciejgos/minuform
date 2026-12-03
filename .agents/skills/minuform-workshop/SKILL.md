@@ -13,9 +13,9 @@ Exercise the changed flow on the relevant surfaces. Capture the actual views bes
 
 Run `npm run typecheck` and `npm run build` for TypeScript changes. For native changes, build the desktop frontend before `cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features custom-protocol` on macOS. Report what shipped in the working tree, the verification evidence, and remaining gaps.
 
-## Branch and delivery
+## Worktrees and delivery
 
-Before changing code for a linked issue, inspect the working tree and create a short-lived feature branch from the current remote default branch, such as `codex/mf-01-application-shell`. Reuse an existing branch for that issue. Preserve unrelated edits and use an isolated worktree if they would interfere.
+Before changing code for a linked issue, inspect the primary checkout and existing worktrees. Reuse the issue's worktree when available. Otherwise, create a dedicated worktree from the current remote default branch with a detached HEAD. If the issue already has a branch with prior work, use that branch as the starting point. Implement and verify inside the issue worktree, preserving unrelated edits and leaving the primary checkout on the default branch. Create or reuse the issue's `codex/mf-NN-short-title` branch in that worktree when delivery requires a commit and PR.
 
 Use `$minuform-shipyard` when asked to commit, push, open a PR, or finish delivery.
 
