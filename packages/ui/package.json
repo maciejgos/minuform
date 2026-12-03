@@ -7,7 +7,8 @@
     "./shell.css": "./src/app-shell.css",
     "./welcome": "./src/welcome.tsx",
     "./projects": "./src/projects.tsx",
-    "./projects.css": "./src/projects.css"
+    "./projects.css": "./src/projects.css",
+    "./onboarding": "./src/onboarding.tsx"
   },
   "peerDependencies": {
     "react": "^19.0.0"

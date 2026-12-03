@@ -87,3 +87,55 @@ test("catalog mutations scope parents, serialize edits, and replay committed wri
     }
   }
 });
+
+test("first-project setup serializes competing submissions and replays the winning save after archive", async () => {
+  const connectionString = process.env.DATABASE_URL;
+  assert.ok(connectionString, "Set DATABASE_URL to a migrated test database");
+  const { db, close } = connectDatabase(connectionString);
+  const ownerId = randomUUID();
+  const workspaceId = randomUUID();
+  const service = catalogService(db);
+  const submissions = ["Studio", "Consulting"].map(name => ({
+    key: randomUUID(),
+    body: { firstProject: true, id: randomUUID(), name, clientId: null,
+      rate: { hourlyMinor: 12550, currency: "PLN" }, newClient: { id: randomUUID(), name } },
+  }));
+  const submit = ({ key, body }: (typeof submissions)[number]) => service.save(ownerId, workspaceId, key, body);
+
+  try {
+    await db.insert(users).values({ id: ownerId });
+    await db.insert(workspaces).values({ id: workspaceId, ownerId });
+    const invalid = await service.save(ownerId, workspaceId, randomUUID(), {
+      ...submissions[0].body, rate: { hourlyMinor: -1, currency: "PLN" },
+    });
+    assert.ok("error" in invalid && invalid.error.code === "validation");
+    assert.deepEqual(await service.list(ownerId, workspaceId), { records: [] });
+
+    const results = await Promise.all(submissions.map(submit));
+    const winner = results.findIndex(result => "record" in result);
+    assert.ok(winner >= 0);
+    const saved = results[winner];
+    const rejected = results[1 - winner];
+    assert.ok("record" in saved && saved.record.kind === "project");
+    assert.ok("error" in rejected && rejected.error.code === "onboarding_complete");
+    assert.equal(saved.records.length, 2);
+    assert.equal(saved.record.clientId, submissions[winner].body.newClient.id);
+    assert.deepEqual(saved.record.rate, { hourlyMinor: 12550, currency: "PLN" });
+
+    const { effectiveAt: _, version, ...record } = saved.record;
+    const archived = await service.save(ownerId, workspaceId, randomUUID(), { ...record, archived: true, expectedVersion: version });
+    assert.ok("record" in archived);
+    const replay = await submit(submissions[winner]);
+    assert.ok("record" in replay);
+    assert.deepEqual(replay.record, saved.record);
+    assert.ok(replay.records.some(item => item.kind === "project" && item.archived));
+    assert.deepEqual(await submit(submissions[1 - winner]), rejected);
+  } finally {
+    try {
+      await db.delete(workspaces).where(inArray(workspaces.id, [workspaceId]));
+      await db.delete(users).where(inArray(users.id, [ownerId]));
+    } finally {
+      await close();
+    }
+  }
+});

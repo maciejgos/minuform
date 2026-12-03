@@ -135,6 +135,11 @@ Minuform is released under the **MIT License**. See [LICENSE](LICENSE) for the f
 
 Use Node.js 24 and npm. Install workspace dependencies with `npm ci`.
 
+For Google sign-in with Docker Compose, set `GOOGLE_CLIENT_ID` and
+`GOOGLE_CLIENT_SECRET` in the shell or the ignored root `.env` file before
+running `docker compose up`. Register
+`http://localhost:3000/api/v1/auth/google/callback` on the Google OAuth client.
+
 | Command | Purpose |
 | --- | --- |
 | `npm run dev:web` | Start Next.js at http://localhost:3000. |

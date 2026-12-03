@@ -1,9 +1,10 @@
 import { AppShell, type Destination } from "@minuform/ui";
 import "@minuform/ui/shell.css";
-import { StrictMode, useEffect, useRef, useSyncExternalStore } from "react";
+import { FirstProjectGate, FirstProjectToday } from "@minuform/ui/onboarding";
+import { StrictMode, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { DesktopAuth } from "./auth";
-import { DesktopProjects } from "./projects";
+import { DesktopProjects, useDesktopCatalog } from "./projects";
 
 function subscribeToNavigation(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
@@ -15,10 +16,16 @@ function getDestination(): Destination {
   return route === "history" || route === "reports" || route === "projects" ? route : "today";
 }
 
-function DesktopApp() {
+function DesktopWorkspace({ workspaceId, controls, offline }: {
+  workspaceId: string;
+  controls: ReactNode;
+  offline: boolean;
+}) {
+  const transport = useDesktopCatalog(workspaceId);
   const destination = useSyncExternalStore(subscribeToNavigation, getDestination);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousDestination = useRef(destination);
+  const focusToday = useRef(false);
 
   useEffect(() => {
     if (previousDestination.current !== destination) {
@@ -27,14 +34,29 @@ function DesktopApp() {
     }
   }, [destination]);
 
-  return (
-    <DesktopAuth>
-      {(controls, account) => <AppShell key={account.userId} destination={destination}
-        navigationMode="hash" headingRef={heading} headingAction={controls} projectsLink>
-          {destination === "projects" ? <DesktopProjects workspaceId={account.workspaceId} /> : undefined}
-        </AppShell>}
-    </DesktopAuth>
-  );
+  return <FirstProjectGate transport={transport} offline={offline} today={destination === "today"} accountControls={controls} onComplete={() => {
+    focusToday.current = true;
+    window.location.hash = "/today";
+  }}>
+    {(project, clientName) => <AppShell destination={destination}
+      navigationMode="hash" headingAction={controls} projectsLink headingRef={element => {
+        heading.current = element;
+        if (element && focusToday.current) {
+          focusToday.current = false;
+          element.focus();
+        }
+      }}>
+      {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
+        : destination === "today" && project ? <FirstProjectToday project={project} clientName={clientName} /> : undefined}
+    </AppShell>}
+  </FirstProjectGate>;
+}
+
+function DesktopApp() {
+  return <DesktopAuth>
+    {(controls, account, offline) => <DesktopWorkspace key={account.workspaceId}
+      workspaceId={account.workspaceId} controls={controls} offline={offline} />}
+  </DesktopAuth>;
 }
 
 const root = document.getElementById("root");
