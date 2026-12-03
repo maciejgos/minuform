@@ -12,13 +12,14 @@ use tokio::sync::Mutex;
 const KEYCHAIN_SERVICE: &str = "app.minuform.desktop";
 const SIGN_IN_FAILED: &str = "Google sign-in couldn’t be completed. Please try again.";
 const SERVICE_UNAVAILABLE: &str = "Minuform couldn’t reach the sign-in server. Please try again.";
-const KEYCHAIN_ERROR: &str = "Couldn’t access your saved sign-in. Quit and reopen Minuform, then try again.";
+const KEYCHAIN_ERROR: &str =
+    "Couldn’t access your saved sign-in. Quit and reopen Minuform, then try again.";
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     user_id: String,
-    workspace_id: String,
+    pub(crate) workspace_id: String,
 }
 
 #[derive(Deserialize)]
@@ -77,13 +78,13 @@ struct Attempt {
 #[derive(Default)]
 pub struct Auth {
     attempt: Option<Attempt>,
-    access_token: Option<String>,
+    pub(crate) access_token: Option<String>,
     revoked: bool,
 }
 
 pub type AuthState = Mutex<Auth>;
 
-fn auth_origin() -> Result<Url, &'static str> {
+pub(crate) fn auth_origin() -> Result<Url, &'static str> {
     let origin = match option_env!("MINUFORM_PUBLIC_ORIGIN") {
         Some(origin) => origin,
         None if cfg!(debug_assertions) => "http://localhost:3000",
@@ -111,7 +112,7 @@ fn endpoint(route: &str) -> Result<Url, &'static str> {
         .map_err(|_| SERVICE_UNAVAILABLE)
 }
 
-fn client() -> Result<Client, &'static str> {
+pub(crate) fn client() -> Result<Client, &'static str> {
     Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
@@ -134,7 +135,7 @@ impl Auth {
         Ok(AuthView::Active { account })
     }
 
-    async fn status(&mut self) -> Result<AuthView, &'static str> {
+    pub(crate) async fn status(&mut self) -> Result<AuthView, &'static str> {
         if self
             .attempt
             .as_ref()

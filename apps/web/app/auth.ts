@@ -1,3 +1,5 @@
+import { catalogService } from "@minuform/server/catalog";
+
 import { workspaceService } from "@minuform/server";
 import { googleProvider } from "@minuform/server/google";
 import { authService, secretPattern } from "@minuform/server/auth";
@@ -66,4 +68,8 @@ export async function requireWebAccount() {
   const account = await webAccount();
   if (!account) redirect("/sign-in");
   return account;
+}
+
+export function getCatalogService() {
+  return catalogService(getDatabase());
 }

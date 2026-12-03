@@ -66,8 +66,10 @@ Check light and dark, representative wide and narrow layouts, real and empty dat
 **Priority** P0 · **Depends on** MF-01, MF-02, MF-24 · **Source** PRD FR-03, FR-09
 
 - [ ] Provide contextual client/project management with create, edit, search, and archive. A project may stand alone, have a description and optional rate/currency, and set default billable behavior. Tasks remain optional and belong to the selected project.
-- [ ] Archive makes work unavailable for new tracking while preserving historical labels and relationships. Server validates ownership and nesting and rejects stale writes.
-- [ ] Follow the Projects screen spec and History’s quiet list hierarchy. Verify standalone projects, client-linked projects, unrated projects, and archived history across both surfaces.
+- [ ] Verify archive and restore, including inherited archive status, and resolve the client, project, task, billable default, and rate in effect at a supplied work start. Keep stable catalog IDs and revisions. The server validates ownership and nesting, rejects stale writes, and safely replays creates.
+- [ ] Follow the Projects screen spec and History’s quiet list hierarchy. Verify standalone, client-linked, unrated, and archived catalog items on Mac and web.
+
+MF-06 and MF-07 enforce archive eligibility on new starts and in pickers while allowing existing sessions to finish. MF-09 validates backdated entries against the catalog at the work start. MF-10 verifies archived history across web and Mac and displays current names for the original linked records. MF-13 preserves offline sessions started after archive for reassignment. MF-15 persists the start-time billing snapshot for reporting and export.
 
 **Design** [History list reference](../design/mockups/Minuform%20History.png)
 

@@ -1,0 +1,105 @@
+use crate::auth::{auth_origin, client, AuthState, AuthView};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+use std::{fs, io};
+use tauri::{AppHandle, Manager, State};
+
+#[derive(Deserialize)]
+#[serde(tag = "method")]
+pub enum CatalogRequest {
+    #[serde(rename = "GET")]
+    Read,
+    #[serde(rename = "PUT")]
+    Save { body: Value, key: String },
+}
+
+fn last_synced(path: &Path) -> Value {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
+        .map_or_else(
+            || json!({"error": {"code": "validation", "message": "Connect to load Projects on this Mac."}}),
+            |records| json!({"records": records, "offline": true}),
+        )
+}
+
+fn cache_records(path: &Path, records: &Value) -> io::Result<()> {
+    let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(directory)?;
+    let temp = path.with_extension("tmp");
+    fs::write(&temp, records.to_string())?;
+    fs::rename(temp, path)
+}
+
+#[tauri::command]
+pub async fn catalog_request(
+    app: AppHandle,
+    state: State<'_, AuthState>,
+    request: CatalogRequest,
+) -> Result<Value, &'static str> {
+    let mut auth = state.lock().await;
+    let (account, online) = match auth.status().await? {
+        AuthView::Active { account } => (account, true),
+        AuthView::Offline { account } | AuthView::Expired { account } => (account, false),
+        _ => return Err("Sign in to access Projects."),
+    };
+    let origin = auth_origin()?;
+    let scope = format!(
+        "{}:{}",
+        origin.origin().ascii_serialization(),
+        account.workspace_id
+    );
+    let digest = Sha256::digest(scope.as_bytes());
+    let path = app
+        .path()
+        .app_data_dir()
+        .map_err(|_| "Projects cache is unavailable.")?
+        .join("catalog")
+        .join(format!("{digest:x}.json"));
+
+    let reading = matches!(request, CatalogRequest::Read);
+    if !online {
+        return if reading {
+            Ok(last_synced(&path))
+        } else {
+            Err("Connect and sign in to save changes.")
+        };
+    }
+
+    let url = origin
+        .join(&format!(
+            "/api/v1/workspaces/{}/catalog",
+            account.workspace_id
+        ))
+        .map_err(|_| "Projects endpoint is unavailable.")?;
+    let http = client()?;
+    let builder = match request {
+        CatalogRequest::Read => http.get(url),
+        CatalogRequest::Save { body, key } => {
+            http.put(url).header("idempotency-key", key).json(&body)
+        }
+    };
+    let token = auth
+        .access_token
+        .as_deref()
+        .ok_or("Sign in to access Projects.")?;
+    let response = match builder.bearer_auth(token).send().await {
+        Ok(response) => response,
+        Err(_) if reading => return Ok(last_synced(&path)),
+        Err(_) => return Err("Couldn’t save Projects. Check your connection and try again."),
+    };
+    let success = response.status().is_success();
+    let result: Value = response
+        .json()
+        .await
+        .map_err(|_| "The Projects server returned an invalid response.")?;
+    if success {
+        if let Some(records) = result.get("records").filter(|records| records.is_array()) {
+            // A cache write failure must not turn a committed server write into a failed save.
+            let _ = cache_records(&path, records);
+        }
+    }
+    Ok(result)
+}

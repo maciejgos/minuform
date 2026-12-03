@@ -5,9 +5,15 @@
   "exports": {
     ".": "./src/app-shell.tsx",
     "./shell.css": "./src/app-shell.css",
-    "./welcome": "./src/welcome.tsx"
+    "./welcome": "./src/welcome.tsx",
+    "./projects": "./src/projects.tsx",
+    "./projects.css": "./src/projects.css"
   },
   "peerDependencies": {
     "react": "^19.0.0"
+  },
+  "dependencies": {
+    "@minuform/domain": "0.1.0",
+    "@minuform/contracts": "0.1.0"
   }
 }

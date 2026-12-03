@@ -3,6 +3,7 @@ import "@minuform/ui/shell.css";
 import { StrictMode, useEffect, useRef, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
 import { DesktopAuth } from "./auth";
+import { DesktopProjects } from "./projects";
 
 function subscribeToNavigation(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
@@ -11,7 +12,7 @@ function subscribeToNavigation(onChange: () => void) {
 
 function getDestination(): Destination {
   const route = window.location.hash.slice(2);
-  return route === "history" || route === "reports" ? route : "today";
+  return route === "history" || route === "reports" || route === "projects" ? route : "today";
 }
 
 function DesktopApp() {
@@ -29,7 +30,9 @@ function DesktopApp() {
   return (
     <DesktopAuth>
       {(controls, account) => <AppShell key={account.userId} destination={destination}
-        navigationMode="hash" headingRef={heading} headingAction={controls} />}
+        navigationMode="hash" headingRef={heading} headingAction={controls} projectsLink>
+          {destination === "projects" ? <DesktopProjects workspaceId={account.workspaceId} /> : undefined}
+        </AppShell>}
     </DesktopAuth>
   );
 }

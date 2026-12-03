@@ -4,11 +4,12 @@ const destinations = {
   today: { title: "Today", empty: "No entries today.", path: "/" },
   history: { title: "History", empty: "No recorded entries yet.", path: "/history" },
   reports: { title: "Reports", empty: "No time to report yet.", path: "/reports" },
+  projects: { title: "Projects", empty: "No projects yet.", path: "/projects" },
 } as const;
 
 export type Destination = keyof typeof destinations;
 
-const navigation = Object.keys(destinations) as Destination[];
+const navigation = ["today", "history", "reports"] as const;
 const icons = {
   today: "M12 8v4m-3-9h6m2.5 3.5 1-1M19 12a7 7 0 1 1-14 0 7 7 0 0 1 14 0Z",
   history: "M7 3v4m10-4v4M4 9h16M5 5h14a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1Z",
@@ -21,6 +22,7 @@ interface AppShellProps {
   children?: ReactNode;
   headingDetail?: ReactNode;
   headingAction?: ReactNode;
+  projectsLink?: boolean;
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
@@ -31,6 +33,7 @@ export function AppShell({
   headingDetail,
   headingAction,
   headingRef,
+  projectsLink = false,
 }: AppShellProps) {
   const page = destinations[destination];
 
@@ -43,7 +46,11 @@ export function AppShell({
         </div>
         <div className="shell-workspace">
           <span aria-hidden="true">P</span>
-          Personal workspace
+          <div>
+            Personal workspace
+            {projectsLink && <a className="shell-projects-link" href={navigationMode === "hash" ? "#/projects" : "/projects"}
+              aria-current={destination === "projects" ? "page" : undefined}>Projects</a>}
+          </div>
         </div>
         <nav className="shell-navigation" aria-label="Primary">
           {navigation.map((key) => (

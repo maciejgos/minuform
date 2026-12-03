@@ -7,7 +7,8 @@
     "drizzle-orm": "^0.45.4",
     "jose": "^6.2.18",
     "openid-client": "^6.9.1",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "@minuform/domain": "0.1.0"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
@@ -23,7 +24,8 @@
     "./auth": "./src/auth.ts",
     "./apple": "./src/apple.ts",
     "./database": "./src/database.ts",
-    "./google": "./src/google.ts"
+    "./google": "./src/google.ts",
+    "./catalog": "./src/catalog.ts"
   },
   "type": "module"
 }

@@ -1,0 +1,26 @@
+export interface HourlyRate {
+  hourlyMinor: number;
+  currency: string;
+}
+
+export type CatalogFields =
+  | { kind: "client"; name: string; archived: boolean }
+  | { kind: "project"; name: string; archived: boolean; clientId: string | null;
+      description: string; billable: boolean; rate: HourlyRate | null }
+  | { kind: "task"; name: string; archived: boolean; projectId: string }
+  | { kind: "workspace_rate"; rate: HourlyRate | null };
+
+export type CatalogRecord = CatalogFields & { id: string; version: number; effectiveAt: string };
+export type CatalogMutation = CatalogFields & { id: string; expectedVersion: number };
+export type CatalogError = {
+  code: "validation" | "unauthenticated" | "forbidden" | "not_found" | "stale_version" | "idempotency_conflict";
+  message: string;
+};
+
+export type CatalogResponse = { records: CatalogRecord[]; offline?: boolean } | { error: CatalogError };
+export type CatalogMutationResponse = { record: CatalogRecord; records: CatalogRecord[] } | { error: CatalogError };
+
+export type CatalogRequest =
+  | { method: "GET" }
+  | { method: "PUT"; body: CatalogMutation; key: string };
+export type CatalogTransport = (request: CatalogRequest) => Promise<CatalogResponse | CatalogMutationResponse>;

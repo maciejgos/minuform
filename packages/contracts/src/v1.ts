@@ -34,3 +34,5 @@ export interface DesktopCredentials extends AuthAccount {
 export type DesktopRefreshResult =
   | ({ status: "active" } & DesktopCredentials)
   | { status: "expired" | "revoked" };
+
+export type * from "./catalog.ts";
