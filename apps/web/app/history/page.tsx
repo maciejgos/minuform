@@ -1,5 +1,8 @@
 import { AppShell } from "@minuform/ui";
+import { requireWebAccount } from "../auth";
+import { SignOut } from "../sign-out";
 
-export default function HistoryPage() {
-  return <AppShell destination="history" />;
+export default async function HistoryPage() {
+  await requireWebAccount();
+  return <AppShell destination="history" headingAction={<SignOut />} />;
 }

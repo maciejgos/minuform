@@ -1,3 +1,5 @@
+import workspace from "@minuform/contracts/openapi.json";
+
 export function GET() {
   return Response.json({
     openapi: "3.1.0",
@@ -6,9 +8,11 @@ export function GET() {
       version: "1.0.0",
     },
     servers: [{ url: "/api/v1" }],
-    paths: {},
+    paths: workspace.paths,
+    components: workspace.components,
+    security: [{ webSession: [] }, { desktopSession: [] }],
     externalDocs: {
-      description: "Proposed workspace API (draft)",
+      description: "Original workspace API draft",
       url: "/api/v1/openapi/draft",
     },
   });

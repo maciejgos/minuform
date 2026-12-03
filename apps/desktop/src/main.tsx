@@ -2,6 +2,7 @@ import { AppShell, type Destination } from "@minuform/ui";
 import "@minuform/ui/shell.css";
 import { StrictMode, useEffect, useRef, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
+import { DesktopAuth } from "./auth";
 
 function subscribeToNavigation(onChange: () => void) {
   window.addEventListener("hashchange", onChange);
@@ -25,7 +26,12 @@ function DesktopApp() {
     }
   }, [destination]);
 
-  return <AppShell destination={destination} navigationMode="hash" headingRef={heading} />;
+  return (
+    <DesktopAuth>
+      {(controls, account) => <AppShell key={account.userId} destination={destination}
+        navigationMode="hash" headingRef={heading} headingAction={controls} />}
+    </DesktopAuth>
+  );
 }
 
 const root = document.getElementById("root");

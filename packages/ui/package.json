@@ -4,7 +4,8 @@
   "private": true,
   "exports": {
     ".": "./src/app-shell.tsx",
-    "./shell.css": "./src/app-shell.css"
+    "./shell.css": "./src/app-shell.css",
+    "./welcome": "./src/welcome.tsx"
   },
   "peerDependencies": {
     "react": "^19.0.0"

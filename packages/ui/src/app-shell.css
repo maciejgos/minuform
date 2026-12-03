@@ -173,3 +173,181 @@ body { margin: 0; }
   .shell-navigation svg { display: none; }
   .shell-main { padding: 1.5rem 1rem; }
 }
+
+.welcome {
+  display: grid;
+  grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+  min-height: 100svh;
+}
+
+.welcome-brand, .welcome-entry {
+  padding: clamp(2rem, 6vw, 7rem);
+  padding-block: clamp(3rem, 14vh, 10rem);
+}
+
+.welcome-brand {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  background: var(--sidebar);
+  border-inline-end: 1px solid var(--rule);
+}
+
+.welcome-brand .shell-brand {
+  margin: 0 0 clamp(2rem, 8vh, 5.5rem);
+  font-size: clamp(1.5rem, 3vw, 2.5rem);
+}
+
+.welcome-brand .shell-mark { width: 1.2em; height: 1.2em; }
+
+.welcome-entry { align-self: center; }
+
+.welcome-headline, .welcome-entry h1 {
+  margin: 0 0 1.25rem;
+  font-size: clamp(2.25rem, 5vw, 4.75rem);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.055em;
+}
+
+.welcome-description {
+  max-width: 29ch;
+  margin: 0;
+  color: var(--muted);
+  font-size: clamp(1rem, 2.05vw, 1.625rem);
+  line-height: 1.5;
+}
+
+.welcome-kicker {
+  margin: 0 0 clamp(1.25rem, 4vh, 2.75rem);
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  color: var(--muted);
+  font-size: 0.875rem;
+  font-weight: 650;
+  letter-spacing: 0.13em;
+  text-transform: uppercase;
+}
+
+.welcome-kicker::after { content: ""; flex: 1; height: 1px; background: var(--rule); }
+.welcome-geometry { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+.welcome-geometry::before, .welcome-geometry::after { content: ""; position: absolute; inset-block-end: 0; }
+.welcome-geometry::before {
+  inset-inline-start: 22%;
+  width: 44%;
+  height: clamp(1rem, 12vh, 7rem);
+  background: var(--track);
+}
+.welcome-geometry::after {
+  inset-inline-start: 0;
+  width: min(48%, 19rem);
+  aspect-ratio: 1;
+  border-start-end-radius: 100%;
+  opacity: 0.8;
+  background: var(--accent);
+}
+
+.welcome-action { margin-block-start: clamp(1.5rem, 5vh, 3.5rem); }
+.welcome-status { margin: 1rem 0 0; min-height: 1.5em; color: var(--muted); }
+.apple-continue {
+  display: block;
+  width: min(100%, 32rem);
+  height: clamp(3.25rem, 5.3vw, 4.25rem);
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: #000 url("./apple-continue-light.png") center / contain no-repeat;
+  cursor: pointer;
+}
+
+@media (prefers-color-scheme: dark) {
+  .apple-continue { background: #fff url("./apple-continue-dark.png") center / contain no-repeat; }
+}
+.apple-continue:disabled { cursor: wait; opacity: 0.7; }
+.apple-continue:focus-visible, .account-action:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+.account-action {
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+  padding: 0.55rem 0.8rem;
+  background: var(--sidebar);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+@media (max-width: 46rem), (max-height: 38rem) {
+  .welcome { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto 1fr; }
+  .welcome-brand, .welcome-entry { padding: clamp(1.5rem, 6vw, 3rem); }
+  .welcome-brand { border-inline-end: 0; border-block-end: 1px solid var(--rule); }
+  .welcome-brand .shell-brand { margin-block-end: 1.5rem; }
+  .welcome-brand .welcome-description { margin-block-end: 1.25rem; }
+  .welcome-geometry::after { width: min(20%, 6rem); opacity: 0.18; }
+  .welcome-geometry::before { height: 1rem; width: 25%; inset-inline-start: 8%; }
+  .welcome-entry { align-self: start; }
+}
+
+
+.welcome-secondary { margin-block-start: 0.75rem; }
+.account-controls { display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.account-controls span { color: var(--muted); font-size: 0.875rem; }
+
+.apple-continue span { opacity: 0; }
+@media (forced-colors: active) {
+  .apple-continue { background: ButtonFace; color: ButtonText; border: 1px solid ButtonText; font: inherit; }
+  .apple-continue span { opacity: 1; }
+}
+
+.google-sign-in {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  width: min(100%, 32rem);
+  min-height: clamp(3.25rem, 5vw, 4.25rem);
+  padding: 0.75rem 1rem;
+  border: 1px solid #676967;
+  border-radius: 0.625rem;
+  background: #131314;
+  color: #e3e3e3;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.google-sign-in img { flex: none; object-fit: contain; }
+.google-sign-in:hover:not(:disabled) { background: #282829; }
+.google-sign-in:disabled { cursor: wait; opacity: 0.7; }
+.google-sign-in:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
+
+@media (forced-colors: active) {
+  .google-sign-in { background: ButtonFace; color: ButtonText; border-color: ButtonText; }
+}
+
+.shell-account {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.125rem 0.625rem;
+  font-size: 0.875rem;
+}
+
+.shell-account-status { color: var(--muted); }
+.shell-account-status:empty, .shell-account:not(:has(button, .shell-account-feedback, .shell-account-status:not(:empty))) { display: none; }
+.shell-account-link {
+  min-height: 2rem;
+  padding: 0.25rem 0;
+  border: 0;
+  color: var(--text);
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.shell-account-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.shell-account-feedback { flex-basis: 100%; margin: 0; color: var(--muted); }

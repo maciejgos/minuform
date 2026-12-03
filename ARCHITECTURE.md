@@ -15,13 +15,13 @@ The stack and MVP boundary follow the product requirements. The API shapes, sync
 
 Use PostgreSQL as the cloud authority and an account-scoped SQLite database for desktop state. Rust serializes local timer mutations and atomically persists timer journals and outbox records. Its command interface serves both desktop surfaces. Keep money rules in the shared TypeScript domain and use identical contract fixtures for timer transitions across Rust and TypeScript.
 
-Deploy the Next.js app and API on Vercel using standard Node.js handlers and a pooled connection to independently hosted PostgreSQL. The same app can run as a standalone Next.js Node service or container. Apply migrations once per release in CI or a deploy job, with backwards-compatible changes during rollouts. Use environment-supplied public origin, database URL, Apple client configuration, and session secrets. Keep durable jobs and state in PostgreSQL or an explicitly provisioned worker. Keep desktop SQLite migrations versioned and transactional.
+Deploy the Next.js app and API on Vercel using standard Node.js handlers and a pooled connection to independently hosted PostgreSQL. The same app can run as a standalone Next.js Node service or container. Apply migrations once per release in CI or a deploy job, with backwards-compatible changes during rollouts. Use environment-supplied public origin, database URL, Google client configuration, and session secrets. Keep durable jobs and state in PostgreSQL or an explicitly provisioned worker. Keep desktop SQLite migrations versioned and transactional.
 
 ## Identity and security
 
-First launch requires Sign in with Apple and creates one personal workspace transactionally. Map Apple provider subjects to user IDs and configure the macOS and web registrations under the same primary Apple app group. Verify with an actual cross-platform account before release. Escalate identity mismatches to an explicit account-linking flow. Support private relay addresses.
+First launch requires Sign in with Google and creates one personal workspace transactionally. Map verified provider issuer and subject to user IDs. Mac and web share one Google OAuth client per environment. Verify with an actual cross-platform account before release. Treat an identity mismatch as a failed cross-platform acceptance check.
 
-Use a browser-mediated Apple flow for desktop. The hosted callback verifies the Apple response and exchanges it for a short-lived, single-use app code bound to the desktop verifier and original login attempt. Return by a registered app callback and complete the exchange over HTTPS. Validate state, nonce, token signature, issuer, audience and expiry. Web uses secure HttpOnly cookies with CSRF protection for mutations. Desktop stores refresh credentials in Keychain and uses short-lived access tokens. Rotate refresh credentials and revoke them upon sign-out. Expired connectivity or access tokens leave local tracking available for the already initialized account, while syncing requires reauthentication. On account switch, isolate databases. Surface unsynced work before destructive local data removal.
+Use a browser-mediated Google flow for desktop. The hosted callback verifies the Google response and exchanges it for a short-lived, single-use app code bound to the desktop verifier and original login attempt. Return by a registered app callback and complete the exchange over HTTPS. Validate state, nonce, token signature, issuer, audience and expiry. Web uses secure HttpOnly cookies with CSRF protection for mutations. Desktop stores refresh credentials in Keychain and uses short-lived access tokens. Rotate refresh credentials and revoke them upon sign-out. Expired connectivity or access tokens leave local tracking available for the already initialized account, while syncing requires reauthentication. On account switch, isolate databases. Surface unsynced work before destructive local data removal.
 
 Authorize each request by workspace membership and validate all nested relationships on the server. Keep credentials, work descriptions and monetary details out of logs. Audit sensitive changes, including corrections to finalized records where supported. Document data deletion, backups and restore verification.
 
@@ -59,10 +59,29 @@ Use `/api/v1` for workspace data. Provide client/project/task and rate CRUD, ent
 
 ## Build and verify
 
-1. Establish workspace, shared contracts, domain fixtures and migrations. Verify Apple identity on both surfaces and test isolation across accounts.
+1. Establish workspace, shared contracts, domain fixtures and migrations. Verify Google identity on both surfaces and test isolation across accounts.
 2. Ship one vertical slice from project creation through timer stop and History. Add the native menu bar, restart recovery, SQLite outbox and web readback.
 3. Add editing, conflict resolution, rates, reporting and CSV. Test replay, concurrent starts, sleep and clock changes, stale updates, archived projects, timezone transitions, mixed currencies and export totals.
 4. Verify the PRD acceptance flow in a notarized or App Store candidate and the deployed web build. Confirm VoiceOver, keyboard, light and dark, and narrow-width behavior.
 5. Later add an opt-in server-side OpenAI Agents SDK reviewer that produces proposals. Use scoped, authenticated MCP tools for reads and proposals, user approval before writes, audit logs and minimal tracing. Package supported workflows, MCP configuration and permissions in the future Agent Plugin.
 
-Decide the Apple integration library, PostgreSQL host, macOS distribution channel and any billing increment policy during the initial build. The proposed billing baseline uses exact elapsed time.
+Decide the PostgreSQL host, macOS distribution channel and any billing increment policy during the initial build. The proposed billing baseline uses exact elapsed time.
+
+## Google sign-in setup
+
+MF-24 uses Google OpenID Connect with the authorization code flow and PKCE. Register a Google OAuth **Web application** client and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` on the web server. The app requests only the `openid` scope. The desktop Keychain entry is scoped to the API origin. The Mac saves a random refresh operation secret before sending each rotation request. A retry of that operation recovers its current replacement credentials. A different operation using the consumed token revokes the session.
+
+- For local development, set `MINUFORM_PUBLIC_ORIGIN=http://localhost:3000` on the Next.js server and in the native debug build environment. Register `http://localhost:3000/api/v1/auth/google/callback` exactly and open the web app at `localhost:3000`. Run the existing PostgreSQL migrations before testing. Build the Mac debug bundle with the same origin using the command below.
+- For deployed testing, use the HTTPS origin and register its corresponding callback. Use one client ID for both surfaces. Configure the test account in the Google project as needed and verify both surfaces resolve to the same workspace.
+
+## Deferred Sign in with Apple setup
+
+MF-03 is deferred. Apple provider code and artwork are retained. The app currently exposes Google sign-in.
+
+MF-03 uses `openid-client` for the Apple authorization-code exchange and ID token verification, and `jose` to sign the short-lived Apple client secret. Both web and browser-mediated macOS sign-in use one Services ID and one hosted Apple callback per environment. Only the verified issuer and subject identify a user. Relay email and other provider profile data are unnecessary for provisioning and are not persisted. A mismatch during Mac reauthentication requires the existing Apple account or an explicit account switch. Account linking is outside the personal-use MVP.
+
+Register the staging HTTPS domain and `https://<staging-host>/api/v1/auth/apple/callback` on the Apple Services ID associated with Minuform’s primary App ID. Configure `MINUFORM_PUBLIC_ORIGIN` as the exact HTTPS origin without a trailing slash, `APPLE_CLIENT_ID` as the Services ID, and `APPLE_TEAM_ID`, `APPLE_KEY_ID`, and `APPLE_PRIVATE_KEY` on the server. Keep the Apple key in the deployment secret store. Set `DATABASE_URL` on the server and use `DATABASE_URL_UNPOOLED` for migrations. Pass only `MINUFORM_PUBLIC_ORIGIN` to the native build. The macOS app bundle registers the `minuform` URL scheme. For a local staging test build, run `npm run tauri -w @minuform/desktop -- build --debug --bundles app --config '{"bundle":{"active":true}}'` with the staging origin in the build environment.
+
+The callback checks a ten-minute browser-bound state and nonce. The hosted handoff links back to the app with a one-minute code. Rust exchanges it using the original verifier. Web sessions last seven days, desktop access tokens ten minutes, and desktop refresh sessions thirty days. Refresh rotates the refresh credential and invalidates the previous access token. Replaying a used refresh credential revokes that desktop session. Sign-out revokes the current session. An initialized Mac keeps its account context when connectivity or credentials expire, while confirmed revocation requires reauthentication. Native auth leaves account data storage untouched. The timer journal and outbox are delivered in MF-06.
+
+On staging, complete Mac and web sign-in with the same Apple account using Hide My Email and verify they resolve to the same user and workspace. Use a second Apple account to confirm isolation. Exercise cancel, callback expiry, repeated code exchange, ordinary offline expiry, and confirmed revocation. Repeat the real-account smoke test against the production callback during release verification.

@@ -4,7 +4,7 @@ The product uses three primary destinations and contextual views. The mockup gal
 
 | Screen | Layout and content | Actions and states |
 | --- | --- | --- |
-| Sign in | Split welcome and action panes on wide layouts. Stack at narrow widths. | Continue with Apple, then route to first-project setup or Today. Show pending, canceled and retry states. |
+| Sign in | Split welcome and action panes on wide layouts. Stack at narrow widths. | Sign in with Google, then route to first-project setup or Today. Show pending, canceled and retry states. |
 | First project | One short form with project name and optional client, currency and rate. | Create the project and continue to Today. Validate the rate and retain inputs after failures. |
 | Today | Date, page title and Add entry. Prominent timer above chronological entries, with tracked, billable and estimated value alongside. | Start from a project or recent project, optionally select a task and add a note. Pause, resume, stop, switch and edit. Provide first-day, idle, paused, running and offline states. |
 | Menu bar | Native status item and compact popover with elapsed time, project and current state. | Start, pause, resume, stop, switch recent project, add entry and open Minuform. Honor the elapsed time visibility setting. Use the same state as Today. |
@@ -19,7 +19,7 @@ Use the [shared mark and wordmark](DESIGN_SYSTEM.md#brand-identity) on the welco
 
 ## Flows
 
-- **First use.** Apple sign-in → personal workspace → first project → Today → start a timer.
+- **First use.** Google sign-in → personal workspace → first project → Today → start a timer.
 - **Daily tracking.** Start in Today or the menu bar → pause/resume as needed → stop → verify the completed row in Today and History.
 - **Missed work.** Add entry from Today, History or menu bar → choose project → enter time and optional details → save.
 - **Month close.** Filter Reports by month and client → review totals and unrated rows → download matching CSV.
