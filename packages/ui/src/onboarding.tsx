@@ -1,17 +1,17 @@
 "use client";
 
-import type { CatalogRecord, CatalogTransport, FirstProjectMutation } from "@minuform/contracts";
+import type { CatalogRecord, CatalogSnapshot, CatalogTransport, FirstProjectMutation } from "@minuform/contracts";
 import { currencyPlaces, decimalSeparator, parseHourlyMinor } from "@minuform/domain/catalog";
 import { deviceCurrency } from "@minuform/domain/device-currency";
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 
 type Project = Extract<CatalogRecord, { kind: "project" }>;
 type Client = Extract<CatalogRecord, { kind: "client" }>;
-type SetupCatalog = { records: CatalogRecord[]; offline?: boolean } | { message: string };
+type SetupCatalog = CatalogSnapshot | { message: string };
 
 export function FirstProjectGate({ transport, children, accountControls, onComplete, offline, initialCatalog, today = true }: {
   transport: CatalogTransport;
-  children: (selected?: Project, clientName?: string) => ReactNode;
+  children: (catalog: CatalogSnapshot) => ReactNode;
   accountControls?: ReactNode;
   onComplete?: () => void;
   offline?: boolean;
@@ -20,7 +20,6 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
 }) {
   const [loaded, setLoaded] = useState<SetupCatalog>();
   const [attempt, setAttempt] = useState(0);
-  const [preferredProjectId, setPreferredProjectId] = useState<string>();
   const revision = useRef(0);
   const result = loaded ?? initialCatalog;
   const records = result && "records" in result ? result.records : undefined;
@@ -62,16 +61,8 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
     };
   }, [transport, attempt, today, offline, hasInitialCatalog, onboarded, settingUp]);
 
-  if (onboarded) {
-    const activeClients = new Map(records?.filter((record): record is Client => record.kind === "client" && !record.archived)
-      .map(record => [record.id, record.name]));
-    const activeProjects = projects.filter(project => !project.archived
-      && (project.clientId === null || activeClients.has(project.clientId)));
-    const selected = activeProjects.find(project => project.id === preferredProjectId)
-      ?? (activeProjects.length === 1 ? activeProjects[0] : undefined);
-    return children(selected, selected?.clientId ? activeClients.get(selected.clientId) : undefined);
-  }
-  if (offline && (!result || "message" in result)) return children();
+  if (result && "records" in result && (onboarded || result.offline)) return children(result);
+  if (offline && (!result || "message" in result)) return children({ records: [], offline: true });
   if (!result || "message" in result || result.offline) {
     return <SetupFrame title="First project" accountControls={accountControls}>
       {!result ? <p role="status">Loading your workspace…</p> : <>
@@ -84,10 +75,9 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
   return <FirstProjectForm
     clients={result.records.filter((record): record is Client => record.kind === "client" && !record.archived)}
     transport={transport} accountControls={accountControls} offline={offline}
-    finish={(catalog, projectId) => {
+    finish={catalog => {
       revision.current += 1;
-      setLoaded({ records: catalog });
-      setPreferredProjectId(projectId);
+      setLoaded({ timeZone: result.timeZone, ...catalog });
       onComplete?.();
     }}
   />;
@@ -115,7 +105,7 @@ function FirstProjectForm({ clients, transport, accountControls, offline, finish
   offline?: boolean;
   transport: CatalogTransport;
   accountControls?: ReactNode;
-  finish: (records: CatalogRecord[], projectId?: string) => void;
+  finish: (catalog: CatalogSnapshot) => void;
 }) {
   const heading = useRef<HTMLParagraphElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
@@ -187,7 +177,7 @@ function FirstProjectForm({ clients, transport, accountControls, offline, finish
         setCompletedElsewhere(result.error.code === "onboarding_complete");
         setMessage(result.error.message);
       } else if ("record" in result && result.record.kind === "project") {
-        finish(result.records, result.record.id);
+        finish({ records: result.records, firstProjectId: result.record.id });
       } else {
         setMessage("Couldn’t confirm the save. Try again.");
       }
@@ -206,7 +196,7 @@ function FirstProjectForm({ clients, transport, accountControls, offline, finish
     try {
       const result = await transport({ method: "GET" });
       if ("records" in result && result.records.some(record => record.kind === "project")) {
-        finish(result.records);
+        finish(result);
       } else {
         setMessage("Couldn’t load your workspace. Check your connection and try again.");
       }
@@ -254,14 +244,4 @@ function FirstProjectForm({ clients, transport, accountControls, offline, finish
         : <button className="catalog-primary" type="submit" disabled={pending || offline}>{pending ? "Saving…" : "Create project"}</button>}
     </form>
   </SetupFrame>;
-}
-
-export function FirstProjectToday({ project, clientName }: { project: Project; clientName?: string }) {
-  return <section className="first-project-today" aria-label="Idle timer">
-    <p className="first-project-elapsed">00:00:00</p>
-    <p className="first-project-context">
-      {clientName && <>{clientName} <span aria-hidden="true">/</span> </>}{project.name}
-    </p>
-    <p className="shell-empty">No entries today.</p>
-  </section>;
 }

@@ -86,9 +86,29 @@ test("online slot, archive eligibility, atomic switching, recovery and replay", 
     assert.equal(recovered.entry?.durationMs, 1_000);
     assert.deepEqual(await execute({ ...stop, recoveryEndMs: startedAt + 1_000 }, stopKey), recovered);
     assert.deepEqual(success(await execute(stop)).entry, recovered.entry);
+    const window = { startMs: startedAt - 1, endMs: startedAt + 500 };
+    const today = await service.readDay(owner, workspace, window);
+    assert.ok(!("error" in today));
+    assert.deepEqual(today.entries.map(entry => entry.id).sort(), [switched.entry!.id, recovered.entry!.id].sort());
+    assert.deepEqual(today.recentProjectIds, [second.projectId, first.projectId]);
+    const following = await service.readDay(owner, workspace, {
+      startMs: startedAt + 1_000, endMs: startedAt + 2_000,
+    });
+    assert.ok(!("error" in following));
+    assert.deepEqual(following.entries, []);
+    assert.deepEqual(following.recentProjectIds, today.recentProjectIds);
+    assert.equal(code(await service.readDay(outsider, workspace, window)), "not_found");
+    assert.equal(code(await service.readDay(owner, workspace, { ...window, endMs: window.startMs })), "validation");
+
     assert.equal(code(await execute({ action: "start", ...second })), "overlap");
     now = startedAt + 1_000;
-    assert.ok(success(await execute({ action: "start", ...second })).active);
+    const quickStart = success(await execute({ action: "start", ...second })).active;
+    assert.ok(quickStart);
+    const quickStop = success(await execute({ action: "stop", sessionId: quickStart.id, expectedVersion: 1 }));
+    assert.equal(quickStop.entry?.durationMs, 0);
+    const startsAtBoundary = await service.readDay(owner, workspace, { startMs: now, endMs: now + 1_000 });
+    assert.ok(!("error" in startsAtBoundary));
+    assert.deepEqual(startsAtBoundary.entries, [quickStop.entry]);
   } finally {
     await db.delete(workspaces).where(inArray(workspaces.ownerId, [owner, outsider]));
     await db.delete(users).where(inArray(users.id, [owner, outsider]));

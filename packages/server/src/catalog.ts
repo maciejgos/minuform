@@ -69,9 +69,17 @@ export function catalogService(db: Database) {
   return {
     async list(actorId: string, workspaceId: string): Promise<CatalogResponse> {
       if (!uuid.test(actorId) || !uuid.test(workspaceId)) return error("not_found", "Workspace not found");
-      const [workspace] = await db.select({ id: workspaces.id }).from(workspaces).where(scope(actorId, workspaceId));
+      const [workspace] = await db.select({ id: workspaces.id, timeZone: workspaces.timeZone })
+        .from(workspaces).where(scope(actorId, workspaceId));
       if (!workspace) return error("not_found", "Workspace not found");
-      return { records: await recordsAt(db, workspace.id) };
+      const [records, [firstProject]] = await Promise.all([
+        recordsAt(db, workspace.id),
+        db.select({ id: catalogRevisions.id }).from(catalogRevisions).where(and(
+          eq(catalogRevisions.workspaceId, workspace.id), eq(catalogRevisions.version, 1),
+          sql`${catalogRevisions.fields}->>'kind' = 'project'`,
+        )).orderBy(catalogRevisions.effectiveAt, catalogRevisions.id).limit(1),
+      ]);
+      return { records, timeZone: workspace.timeZone, ...(firstProject && { firstProjectId: firstProject.id }) };
     },
 
     async workCategory(actorId: string, workspaceId: string, startMs: number, projectId: string, taskId: string | null) {

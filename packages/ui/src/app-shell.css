@@ -95,7 +95,7 @@ body { margin: 0; }
   font-size: 0.875rem;
 }
 
-.shell-workspace span {
+.shell-workspace > span {
   display: grid;
   place-items: center;
   width: 2rem;
@@ -158,8 +158,9 @@ body { margin: 0; }
     border: 0;
     text-align: end;
   }
-  .shell-workspace span { display: none; }
+  .shell-workspace > span { display: none; }
   .shell-navigation {
+    order: 1;
     display: flex;
     flex: 1 0 100%;
     flex-wrap: wrap;

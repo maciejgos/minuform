@@ -62,7 +62,11 @@
     "Catalog": {
       "type": "object",
       "required": ["records"],
-      "properties": { "records": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogRecord" } } }
+      "properties": {
+        "records": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogRecord" } },
+        "timeZone": { "type": "string" },
+        "firstProjectId": { "type": "string", "format": "uuid" }
+      }
     },
     "CatalogRecord": {
       "allOf": [{ "$ref": "#/components/schemas/CatalogFields" }, {

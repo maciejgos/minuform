@@ -1,7 +1,12 @@
 import { AppShell, type Destination } from "@minuform/ui";
 import "@minuform/ui/shell.css";
-import { FirstProjectGate, FirstProjectToday } from "@minuform/ui/onboarding";
-import { StrictMode, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { FirstProjectGate } from "@minuform/ui/onboarding";
+import { Today, TodayDate, TodayEntryAction } from "@minuform/ui/today";
+import "@minuform/ui/today.css";
+import type { TimerTransport } from "@minuform/contracts";
+import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { StrictMode, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { DesktopAuth } from "./auth";
 import { DesktopProjects, useDesktopCatalog } from "./projects";
@@ -22,6 +27,21 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
   offline: boolean;
 }) {
   const transport = useDesktopCatalog(workspaceId);
+  const timer = useMemo<TimerTransport>(() => ({
+    read: day => invoke("timer_request", { workspaceId, day }),
+    execute: (command, key) => invoke("timer_request", { workspaceId, mutation: { command, key } }),
+  }), [workspaceId]);
+  const subscribe = useCallback((refresh: () => void) => {
+    let disposed = false;
+    const subscription = listen<string>("timer-changed", ({ payload }) => {
+      if (!disposed && payload === workspaceId) refresh();
+    });
+    void subscription.catch(() => undefined);
+    return () => {
+      disposed = true;
+      void subscription.then(remove => remove(), () => undefined);
+    };
+  }, [workspaceId]);
   const destination = useSyncExternalStore(subscribeToNavigation, getDestination);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousDestination = useRef(destination);
@@ -38,8 +58,11 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
     focusToday.current = true;
     window.location.hash = "/today";
   }}>
-    {(project, clientName) => <AppShell destination={destination}
-      navigationMode="hash" headingAction={controls} projectsLink headingRef={element => {
+    {catalog => <AppShell destination={destination}
+      navigationMode="hash"
+      headingDetail={destination === "today" && <TodayDate timeZone={catalog.timeZone} />}
+      headingAction={destination === "today" ? <TodayEntryAction /> : controls}
+      workspaceAction={destination === "today" ? controls : undefined} projectsLink headingRef={element => {
         heading.current = element;
         if (element && focusToday.current) {
           focusToday.current = false;
@@ -47,7 +70,7 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
         }
       }}>
       {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
-        : destination === "today" && project ? <FirstProjectToday project={project} clientName={clientName} /> : undefined}
+        : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} transport={timer} local offline={offline} subscribe={subscribe} /> : undefined}
     </AppShell>}
   </FirstProjectGate>;
 }

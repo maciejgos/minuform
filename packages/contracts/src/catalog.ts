@@ -26,7 +26,13 @@ export type CatalogError = {
   message: string;
 };
 
-export type CatalogResponse = { records: CatalogRecord[]; offline?: boolean } | { error: CatalogError };
+export type CatalogSnapshot = {
+  records: CatalogRecord[];
+  timeZone?: string;
+  firstProjectId?: string;
+  offline?: boolean;
+};
+export type CatalogResponse = CatalogSnapshot | { error: CatalogError };
 export type CatalogMutationResponse = { record: CatalogRecord; records: CatalogRecord[] } | { error: CatalogError };
 
 export type CatalogRequest =

@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { and, eq, sql } from "drizzle-orm";
-import type { TimerCommand, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
+import { and, desc, eq, sql } from "drizzle-orm";
+import type { TimerCommand, TimerDay, TimerDayResult, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
 import { elapsedMs, timerBoundary, transitionTimer } from "@minuform/domain";
 import { resolveWorkCategory } from "@minuform/domain/catalog";
 import type { Database } from "./database.ts";
@@ -9,7 +9,7 @@ import { activeTimers, catalogRevisions, timerEntries, timerMutations, workspace
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type ErrorCode = Extract<TimerResult, { error: unknown }>["error"]["code"];
 
-function failure(code: ErrorCode, message: string): TimerResult {
+function failure(code: ErrorCode, message: string): Extract<TimerResult, { error: unknown }> {
   return { error: { code, message } };
 }
 
@@ -58,6 +58,36 @@ export function timerService(db: Database, clock = Date.now) {
         .leftJoin(activeTimers, and(eq(activeTimers.workspaceId, workspaces.id), eq(activeTimers.userId, userId)))
         .where(scope(userId, workspaceId));
       return row ? view(row.session, clock()) : failure("not_found", "Workspace not found.");
+    },
+
+    async readDay(userId: string, workspaceId: string, day: TimerDay): Promise<TimerDayResult> {
+      const { startMs, endMs } = day;
+      if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0 ||
+        endMs <= startMs || endMs - startMs > 172_800_000) {
+        return failure("validation", "Invalid day range.");
+      }
+      return db.transaction(async tx => {
+        const [row] = await tx.select({ session: activeTimers.session }).from(workspaces)
+          .leftJoin(activeTimers, and(eq(activeTimers.workspaceId, workspaces.id), eq(activeTimers.userId, userId)))
+          .where(scope(userId, workspaceId));
+        if (!row) return failure("not_found", "Workspace not found.");
+
+        const entryScope = and(eq(timerEntries.userId, userId), eq(timerEntries.workspaceId, workspaceId));
+        const entries = await tx.select({ entry: timerEntries.entry }).from(timerEntries)
+          .where(and(entryScope, sql`exists (
+            select 1 from jsonb_array_elements(${timerEntries.entry}->'segments') as segment
+            where (segment->>'startMs')::bigint < ${endMs}
+              and ((segment->>'endMs')::bigint > ${startMs}
+                or ((segment->>'startMs')::bigint = ${startMs}
+                  and (segment->>'endMs')::bigint = ${startMs}))
+          )`));
+        const projectId = sql<string>`${timerEntries.entry}->'category'->>'projectId'`;
+        const recent = await tx.select({ projectId }).from(timerEntries).where(entryScope)
+          .groupBy(projectId)
+          .orderBy(desc(sql`max((${timerEntries.entry}->'segments'->-1->>'endMs')::bigint)`), projectId);
+        return { ...view(row.session, clock()), entries: entries.map(row => row.entry),
+          recentProjectIds: recent.map(row => row.projectId) };
+      }, { isolationLevel: "repeatable read", accessMode: "read only" });
     },
 
     async execute(userId: string, workspaceId: string, key: string, body: unknown): Promise<TimerResult> {

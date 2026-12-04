@@ -109,7 +109,7 @@ test("first-project setup serializes competing submissions and replays the winni
       ...submissions[0].body, rate: { hourlyMinor: -1, currency: "PLN" },
     });
     assert.ok("error" in invalid && invalid.error.code === "validation");
-    assert.deepEqual(await service.list(ownerId, workspaceId), { records: [] });
+    assert.deepEqual(await service.list(ownerId, workspaceId), { records: [], timeZone: "UTC" });
 
     const results = await Promise.all(submissions.map(submit));
     const winner = results.findIndex(result => "record" in result);
