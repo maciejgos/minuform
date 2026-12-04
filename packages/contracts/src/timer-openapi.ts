@@ -25,8 +25,10 @@ const schemas = {
   }),
   TimerEntry: object({
     id: uuid, sessionId: uuid, version, category: ref("TimerCategory"),
-    segments: array(ref("TimerSegment")), durationMs: milliseconds,
-  }),
+    segments: array(ref("TimerSegment")), durationMs: milliseconds, finalized: { type: "boolean" }, deleted: { type: "boolean" },
+  }, ["id", "sessionId", "version", "category", "segments", "durationMs"]),
+  EntryDetails: { allOf: [ref("TimerSelection"), object({ startMs: milliseconds, endMs: milliseconds, billable: { type: "boolean" } })] },
+  EntryExpectedVersion: object({ expectedVersion: version }),
   TimerState: object({
     active: nullable(ref("TimerSession")), elapsedMs: milliseconds,
     recovery: nullable(object({ minimumEndMs: milliseconds })),
@@ -42,9 +44,9 @@ const responses = {
     description: "Timer validation, access, or concurrency error.",
     content: content(object({ error: object({
       code: { enum: ["validation", "unauthenticated", "forbidden", "not_found", "stale_version",
-        "idempotency_conflict", "active_timer", "invalid_transition", "clock_recovery", "overlap"] },
-      message: { type: "string" },
-    }) })),
+        "idempotency_conflict", "active_timer", "invalid_transition", "clock_recovery", "overlap", "finalized"] },
+      message: { type: "string" }, current: ref("TimerEntry"),
+    }, ["code", "message"]) })),
   },
 };
 
@@ -70,7 +72,29 @@ function command(action: string, schema: object) {
   }] as const;
 }
 
+function entryMutation(operationId: string, schema: object) {
+  return {
+    operationId,
+    parameters: [{ name: "Idempotency-Key", in: "header", required: true, schema: uuid }],
+    requestBody: { required: true, content: content(schema) },
+    responses: {
+      200: { description: "Saved entry and current timer state. A successful retry returns its original result.",
+        content: content(ref("TimerCommandResult")) },
+      400: error, 401: error, 403: error, 404: error, 409: error,
+    },
+  };
+}
+
 const paths = {
+  "/workspaces/{workspaceId}/entries": {
+    parameters,
+    post: entryMutation("addEntry", ref("EntryDetails")),
+  },
+  "/workspaces/{workspaceId}/entries/{entryId}": {
+    parameters: [...parameters, { name: "entryId", in: "path", required: true, schema: uuid }],
+    patch: entryMutation("editEntry", { allOf: [ref("EntryDetails"), ref("EntryExpectedVersion")] }),
+    delete: entryMutation("deleteEntry", ref("EntryExpectedVersion")),
+  },
   [base]: {
     parameters,
     get: {

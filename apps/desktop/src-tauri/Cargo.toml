@@ -10,6 +10,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 
 base64 = "0.22"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 getrandom = "0.3"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 security-framework = "3"

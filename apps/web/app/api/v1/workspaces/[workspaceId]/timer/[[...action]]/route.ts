@@ -5,7 +5,7 @@ type Context = { params: Promise<{ workspaceId: string; action?: string[] }> };
 
 const statuses = {
   unauthenticated: 401, forbidden: 403, not_found: 404, validation: 400, stale_version: 409,
-  idempotency_conflict: 409, active_timer: 409, invalid_transition: 409, clock_recovery: 409, overlap: 409,
+  idempotency_conflict: 409, active_timer: 409, invalid_transition: 409, clock_recovery: 409, overlap: 409, finalized: 409,
 };
 
 function response(result: TimerResult | TimerDayResult) {
@@ -39,7 +39,7 @@ async function handle(request: Request, context: Context, write: boolean) {
     return response(await service.read(account.userId, workspaceId));
   }
   const body: unknown = await request.json().catch(() => undefined);
-  const command = body && typeof body === "object" && !Array.isArray(body) ? { ...body, action: action[0] } : null;
+  const command = ["start", "pause", "resume", "stop", "switch"].includes(action[0]) && body && typeof body === "object" && !Array.isArray(body) ? { ...body, action: action[0] } : null;
   return response(await service.execute(account.userId, workspaceId, request.headers.get("idempotency-key") ?? "", command));
 }
 

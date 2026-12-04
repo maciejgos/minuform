@@ -1,7 +1,7 @@
 import { AppShell, type Destination } from "@minuform/ui";
 import "@minuform/ui/shell.css";
 import { FirstProjectGate } from "@minuform/ui/onboarding";
-import { Today, TodayDate, TodayEntryAction } from "@minuform/ui/today";
+import { Today, TodayDate, TodayEntryAction, TodayEntryControls } from "@minuform/ui/today";
 import "@minuform/ui/today.css";
 import type { TimerTransport } from "@minuform/contracts";
 import { invoke } from "@tauri-apps/api/core";
@@ -58,7 +58,7 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
     focusToday.current = true;
     window.location.hash = "/today";
   }}>
-    {catalog => <AppShell destination={destination}
+    {catalog => <TodayEntryControls key={destination}><AppShell destination={destination}
       navigationMode="hash"
       headingDetail={destination === "today" && <TodayDate timeZone={catalog.timeZone} />}
       headingAction={destination === "today" ? <TodayEntryAction /> : controls}
@@ -71,7 +71,7 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
       }}>
       {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
         : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} transport={timer} local offline={offline} subscribe={subscribe} /> : undefined}
-    </AppShell>}
+    </AppShell></TodayEntryControls>}
   </FirstProjectGate>;
 }
 

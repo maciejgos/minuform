@@ -28,12 +28,13 @@ export type CatalogError = {
 
 export type CatalogSnapshot = {
   records: CatalogRecord[];
+  revisions?: CatalogRecord[];
   timeZone?: string;
   firstProjectId?: string;
   offline?: boolean;
 };
 export type CatalogResponse = CatalogSnapshot | { error: CatalogError };
-export type CatalogMutationResponse = { record: CatalogRecord; records: CatalogRecord[] } | { error: CatalogError };
+export type CatalogMutationResponse = { record: CatalogRecord; records: CatalogRecord[]; revisions?: CatalogRecord[] } | { error: CatalogError };
 
 export type CatalogRequest =
   | { method: "GET" }

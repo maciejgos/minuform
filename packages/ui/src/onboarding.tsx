@@ -177,7 +177,7 @@ function FirstProjectForm({ clients, transport, accountControls, offline, finish
         setCompletedElsewhere(result.error.code === "onboarding_complete");
         setMessage(result.error.message);
       } else if ("record" in result && result.record.kind === "project") {
-        finish({ records: result.records, firstProjectId: result.record.id });
+        finish({ records: result.records, revisions: result.revisions, firstProjectId: result.record.id });
       } else {
         setMessage("Couldn’t confirm the save. Try again.");
       }

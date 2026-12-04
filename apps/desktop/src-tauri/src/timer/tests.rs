@@ -319,7 +319,7 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
     let cache = catalog_path(&dir, &account).unwrap();
     fs::create_dir_all(cache.parent().unwrap()).unwrap();
     fs::write(
-        cache,
+        &cache,
         json!([{"id": project, "kind": "project", "archived": false, "billable": false}])
             .to_string(),
     )
@@ -406,5 +406,112 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
     assert_eq!(following["entries"], json!([]));
     assert_eq!(following["recentProjectIds"], json!([project]));
 
+    let record = json!({"id": project, "kind": "project", "version": 1,
+        "effectiveAt": "1970-01-01T00:00:00.000Z", "archived": false, "billable": false});
+    fs::write(
+        &cache,
+        json!({"records": [record], "revisions": [record]}).to_string(),
+    )
+    .unwrap();
+    let added = send(
+        json!({"action": "add_entry", "projectId": project, "taskId": null,
+        "description": "Manual", "billable": true, "startMs": start - 60_000, "endMs": start}),
+    );
+    assert_eq!(added["entry"]["durationMs"], 60_000, "{added}");
+    let deleted = send(
+        json!({"action": "delete_entry", "entryId": added["entry"]["id"], "expectedVersion": 1}),
+    );
+    assert_eq!(deleted["entry"]["deleted"], true, "{deleted}");
+
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
+fn entry_mutations_keep_timer_and_receipts_across_restart() {
+    let dir = std::env::temp_dir().join(format!("minuform-entry-test-{}", Uuid::new_v4()));
+    let path = dir.join("account.sqlite3");
+    let project = Uuid::new_v4();
+    let other_project = Uuid::new_v4();
+    let records = [
+        json!({"id": other_project, "kind": "project", "version": 1, "effectiveAt": "1970-01-01T00:00:00.001Z",
+            "archived": false, "billable": true, "rate": {"hourlyMinor": 25000, "currency": "EUR"}}),
+        json!({"id": project, "kind": "project", "version": 1, "effectiveAt": "1970-01-01T00:00:00.001Z",
+            "archived": false, "billable": true}),
+        json!({"id": project, "kind": "project", "version": 2, "effectiveAt": "1970-01-01T00:00:02.000Z",
+            "archived": true, "billable": true}),
+    ];
+    let mut db = database(&path).unwrap();
+    let invoke = |db: &mut Connection, key: Uuid, command: Value| {
+        run_at(
+            db,
+            &records,
+            Some(serde_json::from_value(json!({"key": key, "command": command})).unwrap()),
+            clock(5_000, 5_000),
+        )
+        .unwrap()
+        .0
+    };
+    let active = invoke(
+        &mut db,
+        Uuid::new_v4(),
+        json!({
+            "action": "start", "projectId": project, "taskId": null, "description": ""
+        }),
+    )["active"]
+        .clone();
+    assert!(active.is_object());
+    let insert = json!({"action": "add_entry", "projectId": project, "taskId": null, "description": "Manual",
+        "startMs": 1_000, "endMs": 2_000, "billable": true});
+    let mut future = insert.clone();
+    future["endMs"] = json!(5_001);
+    let rejected = invoke(&mut db, Uuid::new_v4(), future);
+    assert_eq!(rejected["error"]["message"], "End can’t be in the future.");
+    let key = Uuid::new_v4();
+    let added = invoke(&mut db, key, insert.clone());
+    assert_eq!(added["entry"]["durationMs"], 1000);
+    assert_eq!(added["active"], active);
+    drop(db);
+    let mut db = database(&path).unwrap();
+    assert_eq!(invoke(&mut db, key, insert.clone()), added);
+    let mut edit = insert.clone();
+    edit["action"] = json!("edit_entry");
+    edit["entryId"] = added["entry"]["id"].clone();
+    edit["expectedVersion"] = json!(1);
+    edit["endMs"] = json!(1900);
+    edit["projectId"] = json!(other_project);
+    let edited = invoke(&mut db, Uuid::new_v4(), edit.clone());
+    assert_eq!(edited["entry"]["durationMs"], 900);
+    assert_eq!(
+        edited["entry"]["category"]["projectId"],
+        json!(other_project)
+    );
+    assert!(edited["entry"]["category"]["rate"].is_null());
+    let stale = invoke(&mut db, Uuid::new_v4(), edit);
+    assert_eq!(stale["error"]["current"]["version"], 2);
+    let deleted = invoke(
+        &mut db,
+        Uuid::new_v4(),
+        json!({"action": "delete_entry",
+        "entryId": added["entry"]["id"], "expectedVersion": 2}),
+    );
+    assert_eq!(deleted["entry"]["deleted"], true);
+    let (day, _) = run(
+        &mut db,
+        &records,
+        None,
+        Some(TimerDay {
+            start_ms: 0,
+            end_ms: 6000,
+        }),
+        || Ok(clock(5_000, 5_000)),
+    )
+    .unwrap();
+    assert_eq!(day["entries"], json!([]));
+    assert_eq!(day["active"], active);
+    let outbox: i64 = db
+        .query_row("SELECT count(*) FROM timer_outbox", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(outbox, 4);
+    drop(db);
     fs::remove_dir_all(dir).unwrap();
 }
