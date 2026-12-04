@@ -18,7 +18,7 @@ const KEYCHAIN_ERROR: &str =
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
-    user_id: String,
+    pub(crate) user_id: String,
     pub(crate) workspace_id: String,
 }
 
@@ -80,6 +80,8 @@ pub struct Auth {
     attempt: Option<Attempt>,
     pub(crate) access_token: Option<String>,
     revoked: bool,
+    #[cfg(test)]
+    local_test_account: Option<Account>,
 }
 
 pub type AuthState = Mutex<Auth>;
@@ -121,6 +123,32 @@ pub(crate) fn client() -> Result<Client, &'static str> {
 }
 
 impl Auth {
+    #[cfg(test)]
+    pub(crate) fn with_local_test_account(account: Account) -> Self {
+        Self {
+            local_test_account: Some(account),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn local_account(&self) -> Result<Option<Account>, &'static str> {
+        #[cfg(test)]
+        if let Some(account) = &self.local_test_account {
+            return Ok(Some(account.clone()));
+        }
+        if self.revoked
+            || self
+                .attempt
+                .as_ref()
+                .is_some_and(|attempt| attempt.deadline > Instant::now())
+        {
+            return Ok(None);
+        }
+        Ok(Stored::load()?
+            .filter(|stored| !stored.signed_out && stored.refresh_token.is_some())
+            .map(|stored| stored.account))
+    }
+
     fn activate(&mut self, credentials: Credentials) -> Result<AuthView, &'static str> {
         let account = credentials.account;
         Stored {

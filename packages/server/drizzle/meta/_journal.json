@@ -29,6 +29,13 @@
       "when": 1796312874898,
       "tag": "0003_abnormal_deadpool",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796319011975,
+      "tag": "0004_supreme_fantastic_four",
+      "breakpoints": true
     }
   ]
 }

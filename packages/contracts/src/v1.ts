@@ -36,3 +36,5 @@ export type DesktopRefreshResult =
   | { status: "expired" | "revoked" };
 
 export type * from "./catalog.ts";
+
+export type * from "./timer.ts";

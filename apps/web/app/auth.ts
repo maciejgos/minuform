@@ -1,3 +1,4 @@
+import { timerService } from "@minuform/server/timer";
 import { catalogService } from "@minuform/server/catalog";
 
 import { workspaceService } from "@minuform/server";
@@ -79,4 +80,8 @@ export async function requireOnboardedWebAccount() {
   const catalog = await getCatalogService().list(account.userId, account.workspaceId);
   if ("records" in catalog && !catalog.records.some(record => record.kind === "project")) redirect("/");
   return account;
+}
+
+export function getTimerService() {
+  return timerService(getDatabase());
 }

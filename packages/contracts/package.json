@@ -8,6 +8,7 @@
   "exports": {
     ".": "./src/v1.ts",
     "./openapi.json": "./openapi.json",
-    "./catalog.openapi.json": "./catalog.openapi.json"
+    "./catalog.openapi.json": "./catalog.openapi.json",
+    "./timer-openapi": "./src/timer-openapi.ts"
   }
 }

@@ -1,0 +1,43 @@
+[
+  {
+    "name": "pause excludes the gap before resume",
+    "journal": { "segments": [], "openSinceMs": 1000 },
+    "steps": [
+      { "action": "pause", "at": 2000, "elapsedMs": 1000 },
+      { "action": "pause", "at": 3000, "error": "invalid_transition" },
+      { "action": "resume", "at": 5000, "elapsedMs": 1000 },
+      { "action": "stop", "at": 8000, "elapsedMs": 4000 }
+    ],
+    "expected": { "segments": [{ "startMs": 1000, "endMs": 2000 }, { "startMs": 5000, "endMs": 8000 }], "openSinceMs": null }
+  },
+  {
+    "name": "an open segment counts sleep and retains its start on clock rollback",
+    "journal": { "segments": [], "openSinceMs": 10000 },
+    "steps": [
+      { "action": "resume", "at": 11000, "error": "invalid_transition" },
+      { "action": "pause", "at": 9000, "error": "clock_recovery" },
+      { "action": "stop", "at": 9000, "error": "clock_recovery" },
+      { "action": "stop", "at": 3610000, "elapsedMs": 3600000 }
+    ],
+    "expected": { "segments": [{ "startMs": 10000, "endMs": 3610000 }], "openSinceMs": null }
+  },
+  {
+    "name": "a resumed segment cannot overlap an earlier segment",
+    "journal": { "segments": [{ "startMs": 1000, "endMs": 2000 }], "openSinceMs": null },
+    "steps": [
+      { "action": "resume", "at": 1999, "error": "clock_recovery" },
+      { "action": "stop", "at": 1999, "elapsedMs": 1000 }
+    ],
+    "expected": { "segments": [{ "startMs": 1000, "endMs": 2000 }], "openSinceMs": null }
+  },
+  {
+    "name": "a paused session resumes when wall time reaches its last closed segment",
+    "journal": { "segments": [{ "startMs": 1000, "endMs": 2000 }], "openSinceMs": null },
+    "steps": [
+      { "action": "resume", "at": 1999, "error": "clock_recovery" },
+      { "action": "resume", "at": 2000, "elapsedMs": 1000 },
+      { "action": "stop", "at": 2500, "elapsedMs": 1500 }
+    ],
+    "expected": { "segments": [{ "startMs": 1000, "endMs": 2000 }, { "startMs": 2000, "endMs": 2500 }], "openSinceMs": null }
+  }
+]
