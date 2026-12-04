@@ -1,3 +1,5 @@
+mod entry;
+
 use crate::{
     auth::{auth_origin, AuthState},
     catalog::catalog_path,
@@ -99,6 +101,14 @@ struct Version {
     rename_all_fields = "camelCase"
 )]
 enum Command {
+    AddEntry(entry::Details),
+    EditEntry {
+        #[serde(flatten)]
+        version: entry::EntryVersion,
+        #[serde(flatten)]
+        details: entry::Details,
+    },
+    DeleteEntry(entry::EntryVersion),
     Start(Target),
     Pause(Version),
     Resume(Version),
@@ -366,7 +376,25 @@ fn execute(
         };
     }
 
+    let entry_command = match &mutation.command {
+        Command::AddEntry(details) => Some((None, Some(details))),
+        Command::EditEntry { version, details } => Some((Some(version), Some(details))),
+        Command::DeleteEntry(version) => Some((Some(version), None)),
+        _ => None,
+    };
+    if let Some((version, details)) = entry_command {
+        let entry = entry::mutate(tx, version, details, records, active.map(|session| &session.journal), now)?;
+        if entry.get("error").is_some() {
+            return Ok((entry, false));
+        }
+        let mut result = view(active, elapsed_at, recovery);
+        result["entry"] = entry;
+        save_mutation(tx, &key, now, &command, &result)?;
+        return Ok((result, true));
+    }
+
     let (version, target, transition, edited_end) = match &mutation.command {
+        Command::AddEntry(_) | Command::EditEntry { .. } | Command::DeleteEntry(_) => unreachable!(),
         Command::Start(target) => (None, Some(target), None, None),
         Command::Pause(version) => (Some(version), None, Some(Transition::Pause), None),
         Command::Resume(version) => (Some(version), None, Some(Transition::Resume), None),
@@ -490,7 +518,8 @@ fn execute(
         let conflict: bool = tx.query_row(
             "SELECT EXISTS (
                 SELECT 1 FROM timer_entries, json_each(entry, '$.segments') AS prior
-                WHERE json_extract(prior.value, '$.endMs') > json_extract(prior.value, '$.startMs')
+                WHERE json_extract(entry, '$.deleted') IS NOT 1
+                AND json_extract(prior.value, '$.endMs') > json_extract(prior.value, '$.startMs')
                 AND (json_extract(prior.value, '$.endMs') > ?1 OR EXISTS (
                     SELECT 1 FROM json_each(?2) AS proposed
                     WHERE max(json_extract(prior.value, '$.startMs'), json_extract(proposed.value, '$.startMs'))
@@ -523,17 +552,22 @@ fn execute(
     } else {
         tx.execute("DELETE FROM active_timer WHERE slot = 1", [])?;
     }
-    save_receipt(tx, &key, &command, &result)?;
+    save_mutation(tx, &key, now, &command, &result)?;
+    Ok((result, true))
+}
+
+fn save_mutation(tx: &Transaction<'_>, key: &str, now: i64, command: &str, result: &Value) -> StoreResult<()> {
+    save_receipt(tx, key, command, result)?;
     tx.execute(
         "INSERT INTO timer_outbox (key, occurred_at_ms, command, result) VALUES (?1, ?2, ?3, ?4)",
         params![key, now, command, result.to_string()],
     )?;
-    Ok((result, true))
+    Ok(())
 }
 
 fn read_day(tx: &Transaction<'_>, day: TimerDay, view: &mut Value) -> StoreResult<()> {
     let mut entries = tx.prepare(
-        "SELECT entry FROM timer_entries WHERE EXISTS (
+        "SELECT entry FROM timer_entries WHERE json_extract(entry, '$.deleted') IS NOT 1 AND EXISTS (
             SELECT 1 FROM json_each(entry, '$.segments') AS segment
             WHERE json_extract(segment.value, '$.startMs') < ?2
               AND (json_extract(segment.value, '$.endMs') > ?1
@@ -549,7 +583,7 @@ fn read_day(tx: &Transaction<'_>, day: TimerDay, view: &mut Value) -> StoreResul
         .collect::<StoreResult<Vec<_>>>()?;
     let mut recent = tx.prepare(
         "SELECT json_extract(entry, '$.category.projectId') AS project
-         FROM timer_entries GROUP BY project
+         FROM timer_entries WHERE json_extract(entry, '$.deleted') IS NOT 1 GROUP BY project
          ORDER BY max(json_extract(entry, '$.segments[#-1].endMs')) DESC, project",
     )?;
     let projects = recent
@@ -678,14 +712,18 @@ pub async fn timer_request<R: Runtime>(
         return Ok(failure("validation", "Invalid day range."));
     }
     let records = if mutation.as_ref().is_some_and(|mutation| {
-        matches!(mutation.command, Command::Start(_) | Command::Switch { .. })
+        matches!(mutation.command, Command::Start(_) | Command::Switch { .. } | Command::AddEntry(_) | Command::EditEntry { .. })
     }) {
         fs::read(catalog_path(&storage.app_data, &account)?)
             .ok()
             .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
             .and_then(|snapshot| {
-                snapshot
-                    .as_array()
+                let historical = mutation.as_ref().is_some_and(|mutation| {
+                    matches!(mutation.command, Command::AddEntry(_) | Command::EditEntry { .. })
+                });
+                snapshot.get(if historical { "revisions" } else { "records" })
+                    .and_then(Value::as_array)
+                    .or_else(|| snapshot.as_array())
                     .or_else(|| snapshot.get("records")?.as_array())
                     .cloned()
             })

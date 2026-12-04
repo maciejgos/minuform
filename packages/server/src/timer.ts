@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { TimerCommand, TimerDay, TimerDayResult, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
+import type { EntryCommand, TimerCommand, TimerDay, TimerDayResult, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
 import { elapsedMs, timerBoundary, transitionTimer } from "@minuform/domain";
 import { resolveWorkCategory } from "@minuform/domain/catalog";
+import { catalogHistory } from "./catalog.ts";
+import { mutateEntry } from "./entry.ts";
 import type { Database } from "./database.ts";
-import { activeTimers, catalogRevisions, timerEntries, timerMutations, workspaces } from "./schema.ts";
+import { activeTimers, timerEntries, timerMutations, workspaces } from "./schema.ts";
 
+const liveEntry = sql`(${timerEntries.entry}->>'deleted') is distinct from 'true'`;
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 type ErrorCode = Extract<TimerResult, { error: unknown }>["error"]["code"];
 
@@ -13,11 +16,26 @@ function failure(code: ErrorCode, message: string): Extract<TimerResult, { error
   return { error: { code, message } };
 }
 
-function parseCommand(value: unknown): TimerCommand | undefined {
+function parseEntry(body: Record<string, unknown>): EntryCommand | undefined {
+  const { action, entryId, expectedVersion, projectId, taskId, description, startMs, endMs, billable } = body;
+  if (action !== "add_entry" && action !== "edit_entry" && action !== "delete_entry") return;
+  const version = typeof entryId === "string" && uuid.test(entryId) && typeof expectedVersion === "number" &&
+    Number.isInteger(expectedVersion) && expectedVersion >= 1 && expectedVersion < 2_147_483_647
+    ? { entryId: entryId.toLowerCase(), expectedVersion } : undefined;
+  if (action === "delete_entry") return version && { action, ...version };
+  if (typeof projectId !== "string" || !uuid.test(projectId) ||
+    (taskId !== null && (typeof taskId !== "string" || !uuid.test(taskId))) ||
+    typeof description !== "string" || description.length > 4000 ||
+    typeof startMs !== "number" || typeof endMs !== "number" || typeof billable !== "boolean") return;
+  const fields = { projectId: projectId.toLowerCase(), taskId: taskId?.toLowerCase() ?? null, description, startMs, endMs, billable };
+  return action === "add_entry" ? { action, ...fields } : version && { action, ...version, ...fields };
+}
+
+function parseCommand(value: unknown): TimerCommand | EntryCommand | undefined {
   if (!value || typeof value !== "object") return;
   const { action, sessionId, expectedVersion, projectId, taskId, description, recoveryEndMs } =
     value as Record<string, unknown>;
-  if (action !== "start" && action !== "pause" && action !== "resume" && action !== "stop" && action !== "switch") return;
+  if (action !== "start" && action !== "pause" && action !== "resume" && action !== "stop" && action !== "switch") return parseEntry(value as Record<string, unknown>);
   if (action !== "start" && (typeof sessionId !== "string" || !uuid.test(sessionId) ||
     typeof expectedVersion !== "number" || !Number.isSafeInteger(expectedVersion) || expectedVersion < 1 || expectedVersion > 2_147_483_647)) return;
   const version = { sessionId: String(sessionId).toLowerCase(), expectedVersion: Number(expectedVersion) };
@@ -74,7 +92,7 @@ export function timerService(db: Database, clock = Date.now) {
 
         const entryScope = and(eq(timerEntries.userId, userId), eq(timerEntries.workspaceId, workspaceId));
         const entries = await tx.select({ entry: timerEntries.entry }).from(timerEntries)
-          .where(and(entryScope, sql`exists (
+          .where(and(entryScope, liveEntry, sql`exists (
             select 1 from jsonb_array_elements(${timerEntries.entry}->'segments') as segment
             where (segment->>'startMs')::bigint < ${endMs}
               and ((segment->>'endMs')::bigint > ${startMs}
@@ -82,7 +100,7 @@ export function timerService(db: Database, clock = Date.now) {
                   and (segment->>'endMs')::bigint = ${startMs}))
           )`));
         const projectId = sql<string>`${timerEntries.entry}->'category'->>'projectId'`;
-        const recent = await tx.select({ projectId }).from(timerEntries).where(entryScope)
+        const recent = await tx.select({ projectId }).from(timerEntries).where(and(entryScope, liveEntry))
           .groupBy(projectId)
           .orderBy(desc(sql`max((${timerEntries.entry}->'segments'->-1->>'endMs')::bigint)`), projectId);
         return { ...view(row.session, clock()), entries: entries.map(row => row.entry),
@@ -113,6 +131,11 @@ export function timerService(db: Database, clock = Date.now) {
         const [slot] = await tx.select().from(activeTimers).where(activeScope);
         const active = slot?.session ?? null;
         const entryScope = and(eq(timerEntries.userId, userId), eq(timerEntries.workspaceId, workspaceId));
+
+        if (command.action === "add_entry" || command.action === "edit_entry" || command.action === "delete_entry") {
+          const result = await mutateEntry(tx, entryScope, workspaceId, userId, command, active, now);
+          return result.error ? { error: result.error } : record({ ...view(active, now), entry: result.entry });
+        }
 
         if (command.action === "stop") {
           const [completed] = await tx.select({ entry: timerEntries.entry }).from(timerEntries)
@@ -151,10 +174,8 @@ export function timerService(db: Database, clock = Date.now) {
         }
 
         if (command.action === "start" || command.action === "switch") {
-          const revisions = await tx.select().from(catalogRevisions).where(eq(catalogRevisions.workspaceId, workspaceId));
-          const category = resolveWorkCategory(revisions.map(row => ({
-            ...row.fields, id: row.id, version: row.version, effectiveAt: row.effectiveAt.toISOString(),
-          })), Infinity, command.projectId, command.taskId);
+          const revisions = await catalogHistory(tx, workspaceId);
+          const category = resolveWorkCategory(revisions, Infinity, command.projectId, command.taskId);
           if (!category) return failure("validation", "Choose an active project and a task belonging to it.");
           next = { id: randomUUID(), version: 1, category: { ...category, description: command.description },
             journal: { segments: [], openSinceMs: now } };
@@ -170,7 +191,7 @@ export function timerService(db: Database, clock = Date.now) {
         if (open !== null && open !== undefined) overlap.push(sql`(segment->>'endMs')::bigint > ${open}`);
         if (overlap.length) {
           const [conflict] = await tx.select({ id: timerEntries.id }).from(timerEntries)
-            .where(and(entryScope, sql`exists (
+            .where(and(entryScope, liveEntry, sql`exists (
               select 1 from jsonb_array_elements(${timerEntries.entry}->'segments') as segment
               where (segment->>'endMs')::bigint > (segment->>'startMs')::bigint
               and (${sql.join(overlap, sql` or `)})

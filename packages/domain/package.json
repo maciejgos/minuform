@@ -9,6 +9,7 @@
     ".": "./src/time.ts",
     "./local-day": "./src/local-day.ts",
     "./ledger": "./src/ledger.ts",
+    "./entry": "./src/entry.ts",
     "./catalog": "./src/catalog.ts",
     "./device-currency": "./src/device-currency.ts"
   },

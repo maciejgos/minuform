@@ -29,6 +29,8 @@ export interface TimerEntry {
   category: TimerCategory;
   segments: TimerJournal["segments"];
   durationMs: number;
+  finalized?: boolean;
+  deleted?: boolean;
 }
 
 type SessionVersion = { sessionId: string; expectedVersion: number };
@@ -38,6 +40,14 @@ export type TimerCommand =
   | ({ action: "pause" | "resume" } & SessionVersion)
   | ({ action: "stop"; recoveryEndMs?: number } & SessionVersion)
   | ({ action: "switch" } & SessionVersion & TimerSelection);
+
+type EntryDetails = TimerSelection & { startMs: number; endMs: number; billable: boolean };
+type EntryVersion = { entryId: string; expectedVersion: number };
+
+export type EntryCommand =
+  | ({ action: "add_entry" } & EntryDetails)
+  | ({ action: "edit_entry" } & EntryVersion & EntryDetails)
+  | ({ action: "delete_entry" } & EntryVersion);
 
 export interface TimerState {
   active: TimerSession | null;
@@ -57,14 +67,15 @@ export type TimerDayResult = (TimerState & {
 
 export interface TimerTransport {
   read(day: TimerDay): Promise<TimerDayResult>;
-  execute(command: TimerCommand, key: string): Promise<TimerResult>;
+  execute(command: TimerCommand | EntryCommand, key: string): Promise<TimerResult>;
 }
 
 export type TimerResult = (TimerState & { entry?: TimerEntry }) | {
   error: {
     code: "validation" | "unauthenticated" | "forbidden" | "not_found" |
       "stale_version" | "idempotency_conflict" | "active_timer" | "invalid_transition" |
-      "clock_recovery" | "overlap";
+      "clock_recovery" | "overlap" | "finalized";
     message: string;
+    current?: TimerEntry;
   };
 };

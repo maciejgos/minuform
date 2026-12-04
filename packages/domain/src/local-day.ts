@@ -56,3 +56,20 @@ export function workForDay(segments: readonly Segment[], day: ReturnType<typeof 
     day.windows.some(window => first.startMs >= window.startMs && first.startMs < window.endMs)
     ? [first] : [];
 }
+
+export function entryLocalTime(ms: number, timeZone: string) {
+  return zoned(ms, timeZone).toPlainDateTime().toString({ smallestUnit: "millisecond" });
+}
+
+export function entryTimeChoices(value: string, timeZone: string) {
+  try {
+    const local = Temporal.PlainDateTime.from(value);
+    const earlier = local.toZonedDateTime(timeZone, { disambiguation: "earlier" });
+    const later = local.toZonedDateTime(timeZone, { disambiguation: "later" });
+    if (!earlier.toPlainDateTime().equals(local) || !later.toPlainDateTime().equals(local)) return [];
+    return (earlier.epochMilliseconds === later.epochMilliseconds ? [earlier] : [earlier, later])
+      .map(instant => ({ ms: instant.epochMilliseconds, offset: instant.offset }));
+  } catch {
+    return [];
+  }
+}

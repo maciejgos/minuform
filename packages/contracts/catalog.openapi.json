@@ -64,6 +64,7 @@
       "required": ["records"],
       "properties": {
         "records": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogRecord" } },
+        "revisions": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogRecord" } },
         "timeZone": { "type": "string" },
         "firstProjectId": { "type": "string", "format": "uuid" }
       }

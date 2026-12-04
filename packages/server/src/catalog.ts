@@ -1,11 +1,11 @@
 import { and, desc, eq, lte, sql } from "drizzle-orm";
 import type { CatalogError, CatalogFields, CatalogMutationResponse, CatalogRecord, CatalogResponse, HourlyRate } from "@minuform/contracts";
-import { currencyPlaces, resolveWorkCategory } from "@minuform/domain/catalog";
+import { catalogAt, currencyPlaces, resolveWorkCategory } from "@minuform/domain/catalog";
 import type { Database } from "./database.ts";
 import { catalogMutations, catalogRevisions, workspaces } from "./schema.ts";
 
 const uuid = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
-type Query = Pick<Database, "selectDistinctOn">;
+type Query = Pick<Database, "selectDistinctOn" | "select">;
 
 function error(code: CatalogError["code"], message: string) {
   return { error: { code, message } };
@@ -48,6 +48,12 @@ async function recordsAt(db: Query, workspaceId: string, at?: Date): Promise<Cat
   return rows.map(({ id, version, effectiveAt, fields }) => ({ id, version, effectiveAt: effectiveAt.toISOString(), ...fields }));
 }
 
+export async function catalogHistory(db: Query, workspaceId: string): Promise<CatalogRecord[]> {
+  const rows = await db.select().from(catalogRevisions).where(eq(catalogRevisions.workspaceId, workspaceId))
+    .orderBy(catalogRevisions.id, desc(catalogRevisions.version));
+  return rows.map(({ id, version, effectiveAt, fields }) => ({ id, version, effectiveAt: effectiveAt.toISOString(), ...fields }));
+}
+
 function validRelationship(fields: CatalogFields, current: CatalogRecord | undefined, records: CatalogRecord[]) {
   if (fields.kind === "project" && fields.clientId !== null) {
     const client = records.find(record => record.id === fields.clientId);
@@ -72,14 +78,15 @@ export function catalogService(db: Database) {
       const [workspace] = await db.select({ id: workspaces.id, timeZone: workspaces.timeZone })
         .from(workspaces).where(scope(actorId, workspaceId));
       if (!workspace) return error("not_found", "Workspace not found");
-      const [records, [firstProject]] = await Promise.all([
-        recordsAt(db, workspace.id),
+      const [revisions, [firstProject]] = await Promise.all([
+        catalogHistory(db, workspace.id),
         db.select({ id: catalogRevisions.id }).from(catalogRevisions).where(and(
           eq(catalogRevisions.workspaceId, workspace.id), eq(catalogRevisions.version, 1),
           sql`${catalogRevisions.fields}->>'kind' = 'project'`,
         )).orderBy(catalogRevisions.effectiveAt, catalogRevisions.id).limit(1),
       ]);
-      return { records, timeZone: workspace.timeZone, ...(firstProject && { firstProjectId: firstProject.id }) };
+      const records = [...catalogAt(revisions).values()];
+      return { records, revisions, timeZone: workspace.timeZone, ...(firstProject && { firstProjectId: firstProject.id }) };
     },
 
     async workCategory(actorId: string, workspaceId: string, startMs: number, projectId: string, taskId: string | null) {
@@ -135,8 +142,9 @@ export function catalogService(db: Database) {
         const [replay] = await tx.select().from(catalogMutations)
           .where(and(eq(catalogMutations.workspaceId, workspace.id), eq(catalogMutations.key, key)));
         if (replay && replay.fingerprint !== fingerprint) return error("idempotency_conflict", "This request key has already been used");
-        const records = await recordsAt(tx, workspace.id);
-        if (replay) return { record: replay.record, records };
+        const revisions = await catalogHistory(tx, workspace.id);
+        const records = [...catalogAt(revisions).values()];
+        if (replay) return { record: replay.record, records, revisions };
 
         // Archived projects also count. Catalog records are never deleted.
         if (firstProject && records.some(record => record.kind === "project")) {
@@ -158,7 +166,9 @@ export function catalogService(db: Database) {
             workspaceId: workspace.id, id: newClient.id, version: 1, fields: newClient.fields,
             effectiveAt: sql`date_trunc('milliseconds', clock_timestamp())`,
           }).returning();
-          records.push({ id: client.id, version: 1, effectiveAt: client.effectiveAt.toISOString(), ...newClient.fields });
+          const created = { id: client.id, version: 1, effectiveAt: client.effectiveAt.toISOString(), ...newClient.fields };
+          records.push(created);
+          revisions.push(created);
         }
 
         const version = expectedVersion + 1;
@@ -168,7 +178,7 @@ export function catalogService(db: Database) {
         }).returning();
         const record = { id, version, effectiveAt: saved.effectiveAt.toISOString(), ...fields };
         await tx.insert(catalogMutations).values({ workspaceId: workspace.id, key, fingerprint, record });
-        return { record, records: [...records.filter(candidate => candidate.id !== id), record] };
+        return { record, records: [...records.filter(candidate => candidate.id !== id), record], revisions: [...revisions, record] };
       });
     },
   };

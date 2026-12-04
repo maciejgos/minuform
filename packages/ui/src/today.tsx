@@ -4,9 +4,10 @@ import type {
   CatalogRecord, CatalogSnapshot, TimerCommand, TimerDayResult, TimerEntry,
   TimerSelection, TimerTransport,
 } from "@minuform/contracts";
+import { EntryEditor, useTodayEntryControls, type EntryRecovery } from "./entry-editor";
 import { localDay, workForDay } from "@minuform/domain/local-day";
 import {
-  useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent,
 } from "react";
 
 type Project = Extract<CatalogRecord, { kind: "project" }>;
@@ -110,6 +111,7 @@ function Elapsed({ elapsedMs, sampledAt, running }: {
 
 function entryRows(entries: TimerEntry[], day: ReturnType<typeof localDay>) {
   return entries.flatMap(entry => {
+    if (entry.deleted) return [];
     const segments = workForDay(entry.segments, day);
     if (!segments.length) return [];
     return [{ entry, start: segments[0].startMs,
@@ -191,7 +193,15 @@ function useTimer(transport: TimerTransport, startMs: number | undefined, endMs:
     }
   }
 
-  return { data, sampledAt, message, readError, pending, execute, refresh, loadedDay };
+  function acceptEntry(entry: TimerEntry) {
+    generation.current++;
+    setData(current => current && ({
+      ...current, entries: [...current.entries.filter(row => row.id !== entry.id), ...(entry.deleted ? [] : [entry])],
+    }));
+    void refresh();
+  }
+
+  return { data, sampledAt, message, readError, pending, execute, refresh, loadedDay, acceptEntry };
 }
 
 export function Today({ workspaceId, catalog, transport, offline = false, local = false, subscribe }: {
@@ -209,6 +219,32 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   const disconnected = offline || !online || !!catalog.offline;
   const timer = useTimer(transport, day?.startMs, day?.endMs, local || online, subscribe);
   const { data, pending } = timer;
+  const entryControls = useTodayEntryControls();
+  const disableEntryAction = entryControls?.setDisabled;
+  const recoveryKey = `minuform.entry-save.v1.${workspaceId}`;
+  const [entryRecovery, setEntryRecovery] = useState<EntryRecovery | null>();
+  useEffect(() => {
+    try {
+      const serialized = sessionStorage.getItem(recoveryKey);
+      setEntryRecovery(serialized ? JSON.parse(serialized) as EntryRecovery : null);
+    } catch {
+      setEntryRecovery(null);
+    }
+  }, [recoveryKey]);
+  useEffect(() => {
+    disableEntryAction?.(!data || disconnected || entryRecovery !== null);
+  }, [data, disconnected, disableEntryAction, entryRecovery]);
+
+  function updateEntryRecovery(recovery: EntryRecovery | null) {
+    setEntryRecovery(recovery);
+    try {
+      if (recovery) sessionStorage.setItem(recoveryKey, JSON.stringify(recovery));
+      else sessionStorage.removeItem(recoveryKey);
+    } catch {
+      // The current view retains the attempt if session storage is unavailable.
+    }
+  }
+  const [entryFeedback, setEntryFeedback] = useState("");
   const { interaction, update } = useInteraction(workspaceId);
   const retry = interaction?.attempt;
   const editor = interaction?.editor;
@@ -325,6 +361,24 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
     if (active) void send({ action, sessionId: active.id, expectedVersion: active.version });
   }
 
+  const entrySelection = entryControls?.selection;
+  const entryFocusReturn = useRef<HTMLButtonElement | null>(null);
+  useLayoutEffect(() => {
+    const trigger = entryFocusReturn.current;
+    if (entrySelection || !trigger) return;
+    const fallback = document.querySelector<HTMLButtonElement>("#today-resume-entry, #today-add-entry:not(:disabled)");
+    const target = trigger.isConnected && !trigger.disabled ? trigger : fallback;
+    if (target) {
+      entryFocusReturn.current = null;
+      target.focus();
+    }
+  }, [entrySelection, entryControls?.disabled, entryRecovery]);
+
+  function closeEntry() {
+    entryFocusReturn.current = entrySelection?.trigger ?? null;
+    entryControls?.select(null);
+  }
+
   const recovery = data?.recovery;
   return <div className="today-layout">
     <div>
@@ -418,6 +472,12 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
         </div>}
       </section>
       <section className="today-entries" aria-labelledby="today-entries">
+        {entryRecovery && <div className="today-actions">
+          <button id="today-resume-entry" type="button" aria-haspopup="dialog"
+            onClick={event => entryControls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>
+            Resume pending entry save
+          </button>
+        </div>}
         <header><h2 id="today-entries">Your day</h2>
           {hasDay && rows.length > 0 && <span className="today-muted">{rows.length} completed {rows.length === 1 ? "entry" : "entries"}</span>}
         </header>
@@ -425,8 +485,13 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
           {rows.map(({ entry, start, elapsed }) => {
             const name = context(entry.category.projectId, entry.category.clientId, entry.category.taskId);
             return <li key={entry.id}>
-              <div className="today-entry-context"><strong>{entry.category.description || name}</strong>
-                {entry.category.description && <div className="today-muted">{name}</div>}
+              <div className="today-entry-context">
+                <button className="today-entry-open" type="button" aria-haspopup="dialog" disabled={!entryControls || disconnected || entryRecovery !== null}
+                  onClick={event => entryControls?.select({ entry, trigger: event.currentTarget })}>
+                  <strong>{entry.category.description || name}</strong>
+                  {entry.category.description && <span className="today-muted">{name}</span>}
+                  {entry.finalized && <span className="today-muted"> · Finalized</span>}
+                </button>
               </div>
               <time className="today-muted" dateTime={new Date(start).toISOString()}>{formatTime(start, timeZone)}</time>
               <span className="today-entry-duration">{duration(elapsed)}</span>
@@ -435,6 +500,16 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
         </ul> : <p className="today-muted today-empty">{hasDay ? "No entries today." : "Entries are unavailable for this day."}</p>}
       </section>
     </div>
+    <p className="today-visually-hidden" role="status">{entryFeedback}</p>
+    {entrySelection && <EntryEditor catalog={catalog} timeZone={entrySelection.recovery?.timeZone ?? timeZone} selection={entrySelection}
+      defaultProject={defaultProject} previousEnd={data?.entries.reduce((end, entry) =>
+        Math.max(end, entry.segments.at(-1)?.endMs ?? 0), 0)}
+      activeStart={active?.journal.openSinceMs ?? undefined}
+      transport={transport} available={!disconnected} onRecovery={updateEntryRecovery} onClose={closeEntry} onSaved={entry => {
+        setEntryFeedback(entry.deleted ? "Entry deleted." : "Entry saved.");
+        timer.acceptEntry(entry);
+        closeEntry();
+      }} />}
     <aside className="today-summary" aria-label="Today summary">
       <dl>
         <div><dt>Tracked time</dt><dd>{hasDay ? duration(tracked) : "Unavailable"}</dd></div>
@@ -481,7 +556,11 @@ export function TodayDate({ timeZone = "UTC" }: { timeZone?: string }) {
 }
 
 export function TodayEntryAction() {
-  return <button className="today-add" type="button" disabled title="Manual entries are unavailable">
+  const controls = useTodayEntryControls();
+  return <button id="today-add-entry" className="today-add" type="button" aria-haspopup="dialog" disabled={!controls || controls.disabled}
+    onClick={event => controls?.select({ trigger: event.currentTarget })}>
     <span className="today-plus-mark" aria-hidden="true" /> Add entry
   </button>;
 }
+
+export { TodayEntryControls } from "./entry-editor";

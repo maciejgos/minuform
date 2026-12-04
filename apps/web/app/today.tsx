@@ -2,7 +2,7 @@
 
 import { AppShell } from "@minuform/ui";
 import { FirstProjectGate } from "@minuform/ui/onboarding";
-import { Today, TodayDate, TodayEntryAction } from "@minuform/ui/today";
+import { Today, TodayDate, TodayEntryAction, TodayEntryControls } from "@minuform/ui/today";
 import "@minuform/ui/today.css";
 import type { TimerTransport } from "@minuform/contracts";
 import { useMemo, useRef, type ComponentProps, type ReactNode } from "react";
@@ -23,8 +23,12 @@ export function WebToday({ workspaceId, accountControls, initialCatalog }: {
         return response.json();
       },
       async execute(command, key) {
-        const response = await fetch(`${endpoint}/${command.action}`, {
-          method: "POST",
+        const entries = `/api/v1/workspaces/${workspaceId}/entries`;
+        const url = command.action === "add_entry" ? entries
+          : "entryId" in command ? `${entries}/${command.entryId}` : `${endpoint}/${command.action}`;
+        const method = command.action === "edit_entry" ? "PATCH" : command.action === "delete_entry" ? "DELETE" : "POST";
+        const response = await fetch(url, {
+          method,
           signal: AbortSignal.timeout(12_000),
           headers: { "content-type": "application/json", "idempotency-key": key },
           body: JSON.stringify(command),
@@ -36,7 +40,7 @@ export function WebToday({ workspaceId, accountControls, initialCatalog }: {
 
   return <FirstProjectGate transport={transport} initialCatalog={initialCatalog} accountControls={accountControls}
     onComplete={() => { focusToday.current = true; }}>
-    {catalog => <AppShell projectsLink destination="today" headingDetail={<TodayDate timeZone={catalog.timeZone} />}
+    {catalog => <TodayEntryControls><AppShell projectsLink destination="today" headingDetail={<TodayDate timeZone={catalog.timeZone} />}
       headingAction={<TodayEntryAction />} workspaceAction={accountControls}
       headingRef={element => {
       if (element && focusToday.current) {
@@ -45,6 +49,6 @@ export function WebToday({ workspaceId, accountControls, initialCatalog }: {
       }
     }}>
       <Today workspaceId={workspaceId} catalog={catalog} transport={timer} />
-    </AppShell>}
+    </AppShell></TodayEntryControls>}
   </FirstProjectGate>;
 }
