@@ -1,4 +1,5 @@
-.app-shell[data-destination="today"] {
+.app-shell[data-destination="today"],
+.menu-bar[data-destination="today"] {
   --canvas: #f9f5ef;
   --sidebar: #eee8e0;
   --text: #201c19;
@@ -15,7 +16,8 @@
 }
 
 @media (prefers-color-scheme: dark) {
-  .app-shell[data-destination="today"] {
+  .app-shell[data-destination="today"],
+  .menu-bar[data-destination="today"] {
     --canvas: #211e1c;
     --sidebar: #272321;
     --text: #f6eee5;

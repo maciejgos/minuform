@@ -421,18 +421,13 @@ pub fn listen(app: &AppHandle) {
                     && url.path() == "/retry"
                 {
                     // The unbound retry link can focus the window. Only a bound callback can change auth state.
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.show();
-                        let _ = window.set_focus();
-                    }
+                    let _ = crate::show_main(&app);
                     continue;
                 }
                 if let Some(result) = exchange(&app, url).await {
                     let view = result.unwrap_or_else(|message| AuthView::Failed { message });
                     let _ = app.emit("auth-changed", view);
-                    if let Some(window) = app.get_webview_window("main") {
-                        let _ = window.set_focus();
-                    }
+                    let _ = crate::show_main(&app);
                 }
             }
         });

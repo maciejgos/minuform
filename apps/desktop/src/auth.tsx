@@ -9,7 +9,8 @@ type AuthStatus =
   | { status: "active" | "offline" | "expired"; account: Account }
   | { status: "failed"; message: string };
 
-export function DesktopAuth({ children }: {
+export function DesktopAuth({ children, signedOut }: {
+  signedOut?: (message: string) => ReactNode;
   children: (controls: ReactNode, account: Account, offline: boolean) => ReactNode;
 }) {
   const [{ view, revokedSession }, setView] = useReducer(
@@ -157,6 +158,8 @@ export function DesktopAuth({ children }: {
     : view?.status === "failed" ? view.message
     : view?.status === "revoked" ? "This Mac’s session was revoked. Sign in to continue."
     : undefined);
+
+  if (signedOut) return signedOut(feedback ?? (view ? "Open Minuform to sign in and track time." : "Loading your workspace…"));
 
   return (
     <Welcome message={feedback} pending={pending || working}>
