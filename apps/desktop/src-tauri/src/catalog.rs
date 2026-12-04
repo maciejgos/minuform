@@ -1,8 +1,8 @@
-use crate::auth::{auth_origin, client, AuthState, AuthView};
+use crate::auth::{auth_origin, client, Account, AuthState, AuthView};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 use tauri::{AppHandle, Manager, State};
 
@@ -33,6 +33,17 @@ fn cache_records(path: &Path, records: &Value) -> io::Result<()> {
     fs::rename(temp, path)
 }
 
+pub(crate) fn catalog_path(app_data: &Path, account: &Account) -> Result<PathBuf, &'static str> {
+    let origin = auth_origin()?;
+    let scope = format!(
+        "{}:{}",
+        origin.origin().ascii_serialization(),
+        account.workspace_id
+    );
+    let digest = Sha256::digest(scope.as_bytes());
+    Ok(app_data.join("catalog").join(format!("{digest:x}.json")))
+}
+
 #[tauri::command]
 pub async fn catalog_request(
     app: AppHandle,
@@ -50,18 +61,11 @@ pub async fn catalog_request(
         return Err("Workspace changed. Sign in again to continue.");
     }
     let origin = auth_origin()?;
-    let scope = format!(
-        "{}:{}",
-        origin.origin().ascii_serialization(),
-        account.workspace_id
-    );
-    let digest = Sha256::digest(scope.as_bytes());
-    let path = app
+    let app_data = app
         .path()
         .app_data_dir()
-        .map_err(|_| "Projects cache is unavailable.")?
-        .join("catalog")
-        .join(format!("{digest:x}.json"));
+        .map_err(|_| "Projects cache is unavailable.")?;
+    let path = catalog_path(&app_data, &account)?;
 
     let reading = matches!(request, CatalogRequest::Read);
     if !online {

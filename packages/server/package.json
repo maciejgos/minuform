@@ -25,7 +25,8 @@
     "./apple": "./src/apple.ts",
     "./database": "./src/database.ts",
     "./google": "./src/google.ts",
-    "./catalog": "./src/catalog.ts"
+    "./catalog": "./src/catalog.ts",
+    "./timer": "./src/timer.ts"
   },
   "type": "module"
 }

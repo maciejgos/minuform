@@ -1,6 +1,6 @@
-import { check, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { CatalogFields, CatalogRecord, WorkspaceMutationResult } from "@minuform/contracts";
+import type { CatalogFields, CatalogRecord, TimerEntry, TimerResult, TimerSession, WorkspaceMutationResult } from "@minuform/contracts";
 
 export const users = pgTable("users", {
   id: uuid().primaryKey(),
@@ -74,4 +74,25 @@ export const catalogMutations = pgTable("catalog_mutations", {
   key: uuid().notNull(),
   fingerprint: text().notNull(),
   record: jsonb().$type<CatalogRecord>().notNull(),
+}, table => [primaryKey({ columns: [table.workspaceId, table.key] })]);
+
+export const activeTimers = pgTable("active_timers", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  session: jsonb().$type<TimerSession>().notNull(),
+});
+
+export const timerEntries = pgTable("timer_entries", {
+  id: uuid().primaryKey(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  sessionId: uuid("session_id").notNull().unique(),
+  entry: jsonb().$type<TimerEntry>().notNull(),
+}, table => [index("timer_entries_workspace_user_idx").on(table.workspaceId, table.userId)]);
+
+export const timerMutations = pgTable("timer_mutations", {
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  key: uuid().notNull(),
+  fingerprint: text().notNull(),
+  result: jsonb().$type<TimerResult>().notNull(),
 }, table => [primaryKey({ columns: [table.workspaceId, table.key] })]);

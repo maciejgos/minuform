@@ -4,10 +4,10 @@ version = "0.1.0"
 edition = "2021"
 
 [build-dependencies]
-tauri-build = "2"
+tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = "2"
+tauri = { version = "2", features = [] }
 
 base64 = "0.22"
 getrandom = "0.3"
@@ -19,6 +19,11 @@ sha2 = "0.10"
 tauri-plugin-deep-link = "2"
 tauri-plugin-opener = "2"
 tokio = { version = "1", features = ["sync"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
+uuid = { version = "1", features = ["v4", "serde"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }

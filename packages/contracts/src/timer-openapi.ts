@@ -1,0 +1,90 @@
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` });
+const uuid = { type: "string", format: "uuid" };
+const milliseconds = { type: "integer", minimum: 0, maximum: 8_640_000_000_000_000 };
+const version = { type: "integer", minimum: 1, maximum: 2_147_483_647 };
+const nullable = (schema: object) => ({ anyOf: [schema, { type: "null" }] });
+const array = (items: object) => ({ type: "array", items });
+const object = (properties: Record<string, object>, required = Object.keys(properties)) =>
+  ({ type: "object", properties, required });
+const content = (schema: object) => ({ "application/json": { schema } });
+
+const schemas = {
+  TimerSelection: object({
+    projectId: uuid, taskId: nullable(uuid), description: { type: "string", maxLength: 4000 },
+  }),
+  TimerExpectedVersion: object({ sessionId: uuid, expectedVersion: version }),
+  TimerCategory: {
+    allOf: [ref("TimerSelection"), object({
+      clientId: nullable(uuid), billable: { type: "boolean" }, rate: ref("OptionalHourlyRate"),
+    })],
+  },
+  TimerSegment: object({ startMs: milliseconds, endMs: milliseconds }),
+  TimerJournal: object({ segments: array(ref("TimerSegment")), openSinceMs: nullable(milliseconds) }),
+  TimerSession: object({
+    id: uuid, version, category: ref("TimerCategory"), journal: ref("TimerJournal"),
+  }),
+  TimerEntry: object({
+    id: uuid, sessionId: uuid, version, category: ref("TimerCategory"),
+    segments: array(ref("TimerSegment")), durationMs: milliseconds,
+  }),
+  TimerState: object({
+    active: nullable(ref("TimerSession")), elapsedMs: milliseconds,
+    recovery: nullable(object({ minimumEndMs: milliseconds })),
+  }),
+  TimerCommandResult: { allOf: [ref("TimerState"), object({ entry: ref("TimerEntry") }, [])] },
+};
+
+const responses = {
+  TimerError: {
+    description: "Timer validation, access, or concurrency error.",
+    content: content(object({ error: object({
+      code: { enum: ["validation", "unauthenticated", "forbidden", "not_found", "stale_version",
+        "idempotency_conflict", "active_timer", "invalid_transition", "clock_recovery", "overlap"] },
+      message: { type: "string" },
+    }) })),
+  },
+};
+
+const base = "/workspaces/{workspaceId}/timer";
+const parameters = [{ name: "workspaceId", in: "path", required: true, schema: uuid }];
+const error = { $ref: "#/components/responses/TimerError" };
+
+function command(action: string, schema: object) {
+  return [`${base}/${action}`, {
+    parameters,
+    post: {
+      operationId: `${action}Timer`,
+      parameters: [{ name: "Idempotency-Key", in: "header", required: true, schema: uuid }],
+      requestBody: { required: true, content: content(schema) },
+      responses: {
+        200: {
+          description: "Timer state with the completed entry for stop or switch. Retrying a successful key returns its original result.",
+          content: content(ref("TimerCommandResult")),
+        },
+        400: error, 401: error, 403: error, 404: error, 409: error,
+      },
+    },
+  }] as const;
+}
+
+const paths = {
+  [base]: {
+    parameters,
+    get: {
+      operationId: "getTimer",
+      responses: {
+        200: { description: "Current timer state.", content: content(ref("TimerState")) },
+        401: error, 404: error,
+      },
+    },
+  },
+  ...Object.fromEntries([
+    command("start", ref("TimerSelection")),
+    command("pause", ref("TimerExpectedVersion")),
+    command("resume", ref("TimerExpectedVersion")),
+    command("stop", { allOf: [ref("TimerExpectedVersion"), object({ recoveryEndMs: milliseconds }, [])] }),
+    command("switch", { allOf: [ref("TimerExpectedVersion"), ref("TimerSelection")] }),
+  ]),
+};
+
+export default { paths, responses, schemas };

@@ -29,3 +29,23 @@ export function allocateMinorUnits(durationsMs: readonly number[], hourlyMinor: 
   for (const { index } of ranked.slice(0, Number(remainder))) amounts[index] += 1n;
   return amounts;
 }
+
+export function timerBoundary(journal: TimerJournal): number {
+  return journal.openSinceMs ?? journal.segments.at(-1)?.endMs ?? 0;
+}
+
+export function transitionTimer(
+  journal: TimerJournal,
+  action: "pause" | "resume" | "stop",
+  nowMs: number,
+): TimerJournal | "invalid_transition" | "clock_recovery" {
+  const running = journal.openSinceMs !== null;
+  if ((action === "pause" && !running) || (action === "resume" && running)) return "invalid_transition";
+  if ((running || action === "resume") && nowMs < timerBoundary(journal)) return "clock_recovery";
+  if (action === "resume") return { ...journal, openSinceMs: nowMs };
+  const open = journal.openSinceMs;
+  return {
+    openSinceMs: null,
+    segments: open === null ? journal.segments : [...journal.segments, { startMs: open, endMs: nowMs }],
+  };
+}
