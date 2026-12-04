@@ -31,6 +31,9 @@ const schemas = {
     active: nullable(ref("TimerSession")), elapsedMs: milliseconds,
     recovery: nullable(object({ minimumEndMs: milliseconds })),
   }),
+  TimerDayResult: { allOf: [ref("TimerState"), object({
+    entries: array(ref("TimerEntry")), recentProjectIds: array(uuid),
+  })] },
   TimerCommandResult: { allOf: [ref("TimerState"), object({ entry: ref("TimerEntry") }, [])] },
 };
 
@@ -72,9 +75,14 @@ const paths = {
     parameters,
     get: {
       operationId: "getTimer",
+      parameters: ["startMs", "endMs"].map(name => ({
+        name, in: "query", required: false, schema: milliseconds,
+        description: "Supply both bounds for a half-open local day interval up to 48 hours.",
+      })),
       responses: {
-        200: { description: "Current timer state.", content: content(ref("TimerState")) },
-        401: error, 404: error,
+        200: { description: "Current timer state. A day range also returns overlapping completed entries and recent project IDs.",
+          content: content({ anyOf: [ref("TimerDayResult"), ref("TimerState")] }) },
+        400: error, 401: error, 404: error,
       },
     },
   },

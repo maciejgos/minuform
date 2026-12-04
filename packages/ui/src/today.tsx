@@ -1,0 +1,487 @@
+"use client";
+
+import type {
+  CatalogRecord, CatalogSnapshot, TimerCommand, TimerDayResult, TimerEntry,
+  TimerSelection, TimerTransport,
+} from "@minuform/contracts";
+import { localDay, workForDay } from "@minuform/domain/local-day";
+import {
+  useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent,
+} from "react";
+
+type Project = Extract<CatalogRecord, { kind: "project" }>;
+type DayData = Exclude<TimerDayResult, { error: unknown }>;
+type Attempt = { command: TimerCommand; key: string };
+type Editor = { mode: "start" | "switch"; sessionId?: string; draft: TimerSelection };
+type Interaction = { editor?: Editor; attempt?: Attempt };
+
+function useInteraction(workspaceId: string) {
+  const key = `minuform.today.v1.${workspaceId}`;
+  const current = useRef<Interaction>({});
+  const [interaction, setInteraction] = useState<Interaction>();
+  useEffect(() => {
+    try {
+      const stored = sessionStorage.getItem(key);
+      const restored = stored ? JSON.parse(stored) as Interaction | null : null;
+      current.current = restored && typeof restored === "object" ? restored : {};
+    } catch {
+      current.current = {};
+    }
+    setInteraction(current.current);
+  }, [key]);
+
+  function update(patch: Partial<Interaction>) {
+    const next = { ...current.current, ...patch };
+    current.current = next;
+    setInteraction(next);
+    try {
+      if (next.editor || next.attempt) sessionStorage.setItem(key, JSON.stringify(next));
+      else sessionStorage.removeItem(key);
+    } catch {
+      // The current view still supports retry if session storage is disabled.
+    }
+  }
+
+  return { interaction, update };
+}
+
+type Subscribe = (refresh: () => void) => () => void;
+
+function subscribeToConnection(refresh: () => void) {
+  window.addEventListener("online", refresh);
+  window.addEventListener("offline", refresh);
+  return () => {
+    window.removeEventListener("online", refresh);
+    window.removeEventListener("offline", refresh);
+  };
+}
+
+function useTodayDate(timeZone: string) {
+  const [now, setNow] = useState<number>();
+  useEffect(() => {
+    let timeout: ReturnType<typeof setTimeout>;
+    function schedule() {
+      clearTimeout(timeout);
+      const current = Date.now();
+      setNow(current);
+      timeout = setTimeout(schedule, localDay(current, timeZone).refreshAtMs - current);
+    }
+    schedule();
+    window.addEventListener("focus", schedule);
+    return () => {
+      clearTimeout(timeout);
+      window.removeEventListener("focus", schedule);
+    };
+  }, [timeZone]);
+  return useMemo(() => now === undefined ? undefined : localDay(now, timeZone), [now, timeZone]);
+}
+
+function formatTime(ms: number, timeZone: string) {
+  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone }).format(ms);
+}
+
+function duration(ms: number) {
+  const minutes = Math.floor(ms / 60_000);
+  const hours = Math.floor(minutes / 60);
+  if (!minutes && ms > 0) return "<1m";
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
+function Elapsed({ elapsedMs, sampledAt, running }: {
+  elapsedMs: number;
+  sampledAt: number;
+  running: boolean;
+}) {
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (!running) return;
+    const interval = setInterval(() => setTick(performance.now()), 250);
+    return () => clearInterval(interval);
+  }, [running]);
+  const total = Math.floor((elapsedMs + (running ? Math.max(0, tick - sampledAt) : 0)) / 1000);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor(total / 60) % 60;
+  const seconds = total % 60;
+  return <time className="today-elapsed" dateTime={`PT${total}S`}
+    aria-label={`${hours} hours, ${minutes} minutes, ${seconds} seconds`}>
+    {[hours, minutes, seconds].map(value => String(value).padStart(2, "0")).join(":")}
+  </time>;
+}
+
+function entryRows(entries: TimerEntry[], day: ReturnType<typeof localDay>) {
+  return entries.flatMap(entry => {
+    const segments = workForDay(entry.segments, day);
+    if (!segments.length) return [];
+    return [{ entry, start: segments[0].startMs,
+      elapsed: segments.reduce((total, segment) => total + segment.endMs - segment.startMs, 0) }];
+  }).sort((a, b) => a.start - b.start || a.entry.id.localeCompare(b.entry.id));
+}
+
+function useTimer(transport: TimerTransport, startMs: number | undefined, endMs: number | undefined,
+  connected: boolean, subscribe?: Subscribe) {
+  const [data, setData] = useState<DayData>();
+  const [sampledAt, setSampledAt] = useState(0);
+  const [message, setMessage] = useState("");
+  const [readError, setReadError] = useState("");
+  const [pending, setPending] = useState(false);
+  const [loadedDay, setLoadedDay] = useState<number>();
+  const generation = useRef(0);
+  const busy = useRef(false);
+
+  const refresh = useCallback(async () => {
+    if (busy.current || !connected || startMs === undefined || endMs === undefined) return;
+    const request = ++generation.current;
+    try {
+      const result = await transport.read({ startMs, endMs });
+      if (request !== generation.current) return;
+      if ("error" in result) {
+        setReadError(result.error.message);
+      } else {
+        setData(result);
+        setSampledAt(performance.now());
+        setLoadedDay(startMs);
+        setReadError("");
+      }
+    } catch {
+      if (request === generation.current) setReadError("Couldn’t load the timer. Try again.");
+    }
+  }, [transport, startMs, endMs, connected]);
+
+  useEffect(() => {
+    if (!pending) void refresh();
+    const update = () => void refresh();
+    window.addEventListener("focus", update);
+    const unsubscribe = subscribe?.(update);
+    return () => {
+      generation.current++;
+      window.removeEventListener("focus", update);
+      unsubscribe?.();
+    };
+  }, [pending, refresh, subscribe]);
+
+  async function execute(attempt: Attempt) {
+    if (busy.current || !connected) return "uncertain";
+    busy.current = true;
+    generation.current++;
+    setPending(true);
+    setMessage("");
+    try {
+      const result = await transport.execute(attempt.command, attempt.key);
+      if ("error" in result) {
+        setMessage(result.error.message);
+        return "rejected";
+      }
+      const entry = result.entry;
+      setData(current => ({
+        ...result,
+        entries: entry ? [...(current?.entries ?? []).filter(row => row.id !== entry.id), entry]
+          : current?.entries ?? [],
+        recentProjectIds: entry
+          ? [entry.category.projectId, ...(current?.recentProjectIds ?? []).filter(id => id !== entry.category.projectId)]
+          : current?.recentProjectIds ?? [],
+      }));
+      setSampledAt(performance.now());
+      return "saved";
+    } catch {
+      setMessage("Couldn’t confirm the timer action. Retry to check its result.");
+      return "uncertain";
+    } finally {
+      busy.current = false;
+      setPending(false);
+    }
+  }
+
+  return { data, sampledAt, message, readError, pending, execute, refresh, loadedDay };
+}
+
+export function Today({ workspaceId, catalog, transport, offline = false, local = false, subscribe }: {
+  workspaceId: string;
+  catalog: CatalogSnapshot;
+  transport: TimerTransport;
+  offline?: boolean;
+  local?: boolean;
+  subscribe?: Subscribe;
+}) {
+  // Existing workspaces default to UTC. The Mac refreshes its cached zone with the catalog.
+  const timeZone = catalog.timeZone ?? "UTC";
+  const day = useTodayDate(timeZone);
+  const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine, () => true);
+  const disconnected = offline || !online || !!catalog.offline;
+  const timer = useTimer(transport, day?.startMs, day?.endMs, local || online, subscribe);
+  const { data, pending } = timer;
+  const { interaction, update } = useInteraction(workspaceId);
+  const retry = interaction?.attempt;
+  const editor = interaction?.editor;
+  const mode = editor?.mode;
+  const draft = editor?.draft;
+  const mounted = useRef(false);
+  const sending = useRef(false);
+  const reviewSwitch = useRef<HTMLButtonElement>(null);
+  const retryControl = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  const primary = useRef<HTMLButtonElement>(null);
+  const projectControl = useRef<HTMLSelectElement>(null);
+  const focusAfterAction = useRef<HTMLButtonElement | "primary" | undefined>(undefined);
+  const selectionTrigger = useRef<HTMLButtonElement | null>(null);
+
+  const records = useMemo(() => new Map(catalog.records.filter(record => record.kind !== "workspace_rate").map(record => [record.id, record])), [catalog.records]);
+  const projects = useMemo(() => catalog.records
+    .filter((record): record is Project => record.kind === "project" && !record.archived
+      && (record.clientId === null || records.get(record.clientId)?.archived === false))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id)), [catalog.records, records]);
+
+  const defaultProject = data?.recentProjectIds.map(id => projects.find(project => project.id === id)).find(Boolean)
+    ?? projects.find(project => project.id === catalog.firstProjectId)
+    ?? (projects.length === 1 ? projects[0] : undefined);
+  const active = data?.active;
+  const paused = !!active && active.journal.openSinceMs === null;
+  const running = !!active && !paused && !data?.recovery;
+  const available = !!interaction && !!data && (local || online) && !pending && !retry;
+  const sessionChanged = !!editor && !!data &&
+    (editor.mode === "switch" ? active?.id !== editor.sessionId : !!active);
+  const choices = mode === "switch" ? projects.filter(project => project.id !== active?.category.projectId) : projects;
+  const selectedProject = choices.find(project => project.id === draft?.projectId);
+  const tasks = catalog.records.filter((record): record is Extract<CatalogRecord, { kind: "task" }> => record.kind === "task" && !record.archived
+    && record.projectId === selectedProject?.id);
+  const rows = useMemo(() => day && data ? entryRows(data.entries, day) : [], [day, data]);
+  const tracked = rows.reduce((total, row) => total + row.elapsed, 0);
+  const billable = rows.reduce((total, row) => total + (row.entry.category.billable ? row.elapsed : 0), 0);
+  const hasDay = day !== undefined && day.startMs === timer.loadedDay;
+
+  useEffect(() => {
+    if (pending) return;
+    if (retry) retryControl.current?.focus();
+    else if (sessionChanged) reviewSwitch.current?.focus();
+    else if (mode) projectControl.current?.focus();
+    else if (focusAfterAction.current) {
+      const target = focusAfterAction.current;
+      focusAfterAction.current = undefined;
+      (target === "primary" || !target.isConnected ? primary.current : target)?.focus();
+    }
+  }, [mode, pending, retry, sessionChanged, available]);
+
+  function context(projectId: string, clientId: string | null, taskId: string | null) {
+    return [clientId && records.get(clientId)?.name, records.get(projectId)?.name ?? "Project",
+      taskId && records.get(taskId)?.name].filter(Boolean).join(" / ");
+  }
+
+  function openSelection(next: "start" | "switch", trigger: HTMLButtonElement | null) {
+    selectionTrigger.current = trigger;
+    update({ editor: {
+      mode: next, sessionId: active?.id,
+      draft: { projectId: next === "start" ? defaultProject?.id ?? "" : "", taskId: null, description: "" },
+    } });
+  }
+
+  function updateDraft(patch: Partial<TimerSelection>) {
+    if (editor) update({ editor: { ...editor, draft: { ...editor.draft, ...patch } } });
+  }
+
+  function closeSelection() {
+    focusAfterAction.current = selectionTrigger.current ?? "primary";
+    update({ editor: undefined });
+  }
+
+  async function send(command: TimerCommand, attempt: Attempt = { command, key: crypto.randomUUID() }) {
+    if (sending.current) return;
+    sending.current = true;
+    update({ attempt });
+    try {
+      const outcome = await timer.execute(attempt);
+      // Leave the receipt key in storage if this view closed while delivery was in flight.
+      if (!mounted.current || outcome === "uncertain") return;
+      if (outcome === "saved" && (command.action === "start" || command.action === "switch")) {
+        focusAfterAction.current = "primary";
+        update({ attempt: undefined, editor: undefined });
+      } else {
+        if (outcome === "saved") focusAfterAction.current = "primary";
+        update({ attempt: undefined });
+      }
+    } finally {
+      sending.current = false;
+    }
+  }
+
+  function start() {
+    if (defaultProject) void send({ action: "start", projectId: defaultProject.id, taskId: null, description: "" });
+    else openSelection("start", primary.current);
+  }
+
+  function submitSelection(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!draft || !selectedProject || !available || sessionChanged) return;
+    const selection = { ...draft, taskId: tasks.some(task => task.id === draft.taskId) ? draft.taskId : null };
+    if (mode === "switch") {
+      if (active && !data?.recovery) void send({ action: "switch", sessionId: active.id, expectedVersion: active.version, ...selection });
+    } else if (!active) {
+      void send({ action: "start", ...selection });
+    }
+  }
+
+  function transition(action: "pause" | "resume" | "stop") {
+    if (active) void send({ action, sessionId: active.id, expectedVersion: active.version });
+  }
+
+  const recovery = data?.recovery;
+  return <div className="today-layout">
+    <div>
+      <section className="today-timer" aria-labelledby="tracking-state">
+        <h2 className="today-eyebrow" id="tracking-state">
+          {running && <span className="today-dot" aria-hidden="true" />}
+          <span aria-live="polite">{!data ? "Timer" : recovery ? "Needs review" : paused ? "Paused"
+            : active ? "Now tracking" : "Ready to track"}</span>
+        </h2>
+        <div className="today-timer-line">
+          <Elapsed elapsedMs={data?.elapsedMs ?? 0} sampledAt={timer.sampledAt} running={running} />
+          <button ref={primary} type="button" className="today-primary" disabled={!available || !!recovery || (!active && !!mode)}
+            onClick={() => active ? transition(paused ? "resume" : "stop") : start()}>
+            {(active || defaultProject) && <span className={active && !paused ? "today-stop-mark" : "today-start-mark"} aria-hidden="true" />}
+            {active ? paused ? "Resume" : "Stop" : defaultProject ? "Start" : "Choose project"}
+          </button>
+        </div>
+        {active ? <>
+          <p className="today-context">{context(active.category.projectId, active.category.clientId, active.category.taskId)}</p>
+          {active.category.description && <p className="today-muted">{active.category.description}</p>}
+        </> : defaultProject && <p className="today-context">{context(defaultProject.id, defaultProject.clientId, null)}</p>}
+        <div className="today-actions">
+          {active && !recovery && <>
+            <button type="button" disabled={!available} onClick={() => transition(paused ? "stop" : "pause")}>
+              {paused ? "Stop" : "Pause"}
+            </button>
+            {projects.some(project => project.id !== active.category.projectId) &&
+              <button type="button" disabled={!available || !!mode} onClick={event => openSelection("switch", event.currentTarget)}>Switch project</button>}
+          </>}
+          {!active && defaultProject && !mode && <button type="button" disabled={!available}
+            onClick={event => openSelection("start", event.currentTarget)}>Project and details</button>}
+        </div>
+        {mode && draft && <form className="today-form" onSubmit={submitSelection}>
+          <fieldset disabled={!available}>
+            <legend>{mode === "switch" ? "Next session" : "Session details"}</legend>
+            <div className="today-selection">
+            <label><span id="today-project-label">Project</span>
+              <select aria-labelledby="today-project-label" ref={projectControl} required value={selectedProject?.id ?? ""}
+                onChange={event => updateDraft({ projectId: event.target.value, taskId: null })}>
+                <option value="">Choose a project</option>
+                {choices.map(project => <option key={project.id} value={project.id}>
+                  {context(project.id, project.clientId, null)}
+                </option>)}
+              </select>
+            </label>
+            {tasks.length > 0 && <label><span id="today-task-label">Task (optional)</span>
+              <select aria-labelledby="today-task-label" value={tasks.some(task => task.id === draft.taskId) ? draft.taskId ?? "" : ""}
+                onChange={event => updateDraft({ taskId: event.target.value || null })}>
+                <option value="">No task</option>
+                {tasks.map(task => <option key={task.id} value={task.id}>{task.name}</option>)}
+              </select>
+            </label>}
+            </div>
+            {!choices.length && <p className="today-muted">Create or restore a project in Projects.</p>}
+            <label>Description (optional)
+              <textarea rows={2} maxLength={4000} value={draft.description}
+                onChange={event => updateDraft({ description: event.target.value })} />
+            </label>
+            {sessionChanged && <div className="today-conflict">
+              <p role="status">{active
+                ? mode === "start"
+                  ? "Another session started. You can use these details to switch projects."
+                  : "The active session changed. Your next session details are still here."
+                : "The previous session has ended. Your next session details are still here."}</p>
+              <button ref={reviewSwitch} type="button" onClick={() => update({
+                editor: { ...editor, mode: active ? "switch" : "start", sessionId: active?.id },
+              })}>{active ? "Review switch from current session" : "Use details for a new session"}</button>
+            </div>}
+          </fieldset>
+          <div className="today-actions">
+            <button className="today-primary" type="submit" disabled={!available || !selectedProject || sessionChanged ||
+              (mode === "switch" ? !active || !!recovery : !!active)}>
+              {mode === "switch" ? "Switch" : "Start"}
+            </button>
+            <button className="today-cancel" type="button" disabled={pending || !!retry} onClick={closeSelection}>Cancel</button>
+          </div>
+        </form>}
+        {active && recovery && <RecoveryForm key={active.id} minimumEndMs={recovery.minimumEndMs}
+          disabled={!available} onStop={recoveryEndMs => void send({
+            action: "stop", sessionId: active.id, expectedVersion: active.version, recoveryEndMs,
+          })} />}
+        <p role="status" className="today-feedback">{pending ? "Saving…" : (retry ? "This timer action needs confirmation. Retry to check its result." : sessionChanged ? "" : timer.message) || (disconnected
+          ? local ? "Offline · Work stays on this Mac" : "Offline · Connect to control the timer"
+          : local ? "Work is saved on this Mac" : "")}</p>
+        {retry && !pending && <button ref={retryControl} type="button" disabled={pending || (!local && !online)}
+          onClick={() => void send(retry.command, retry)}>Retry timer action</button>}
+        {timer.readError && <div>
+          <p role="status" className="today-feedback">{timer.readError}</p>
+          <button type="button" disabled={pending || (!local && !online)}
+            onClick={() => void timer.refresh()}>Reload timer</button>
+        </div>}
+      </section>
+      <section className="today-entries" aria-labelledby="today-entries">
+        <header><h2 id="today-entries">Your day</h2>
+          {hasDay && rows.length > 0 && <span className="today-muted">{rows.length} completed {rows.length === 1 ? "entry" : "entries"}</span>}
+        </header>
+        {rows.length ? <ul>
+          {rows.map(({ entry, start, elapsed }) => {
+            const name = context(entry.category.projectId, entry.category.clientId, entry.category.taskId);
+            return <li key={entry.id}>
+              <div className="today-entry-context"><strong>{entry.category.description || name}</strong>
+                {entry.category.description && <div className="today-muted">{name}</div>}
+              </div>
+              <time className="today-muted" dateTime={new Date(start).toISOString()}>{formatTime(start, timeZone)}</time>
+              <span className="today-entry-duration">{duration(elapsed)}</span>
+            </li>;
+          })}
+        </ul> : <p className="today-muted today-empty">{hasDay ? "No entries today." : "Entries are unavailable for this day."}</p>}
+      </section>
+    </div>
+    <aside className="today-summary" aria-label="Today summary">
+      <dl>
+        <div><dt>Tracked time</dt><dd>{hasDay ? duration(tracked) : "Unavailable"}</dd></div>
+        <div><dt>Billable time</dt><dd>{hasDay ? duration(billable) : "Unavailable"}</dd></div>
+        <div><dt>Estimated billable value</dt><dd className="today-unavailable"><span aria-hidden="true">—</span><span className="today-visually-hidden">Unavailable</span></dd></div>
+      </dl>
+    </aside>
+  </div>;
+}
+
+function RecoveryForm({ minimumEndMs, disabled, onStop }: {
+  minimumEndMs: number;
+  disabled: boolean;
+  onStop: (endMs: number) => void;
+}) {
+  const [error, setError] = useState("");
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const value = String(new FormData(event.currentTarget).get("end")).trim();
+    const endMs = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/.test(value) ? Date.parse(value) : NaN;
+    if (!Number.isFinite(endMs) || endMs < minimumEndMs || new Date(endMs).toISOString().slice(0, 19) !== value.slice(0, 19)) {
+      setError("Enter a UTC end time at or after the last recorded start.");
+      return;
+    }
+    setError("");
+    onStop(endMs);
+  }
+  return <form className="today-form" onSubmit={submit}>
+    <p>The clock changed while tracking. Confirm the end time to save the entry.</p>
+    <label>End time (UTC)
+      <input name="end" defaultValue={new Date(Math.max(Date.now(), minimumEndMs)).toISOString()}
+        required aria-invalid={!!error} aria-describedby={error ? "today-recovery-error" : undefined} />
+    </label>
+    {error && <p role="alert" id="today-recovery-error">{error}</p>}
+    <button className="today-primary" disabled={disabled}>Save and stop</button>
+  </form>;
+}
+
+export function TodayDate({ timeZone = "UTC" }: { timeZone?: string }) {
+  const day = useTodayDate(timeZone);
+  return <p className="today-eyebrow">{day && new Intl.DateTimeFormat(undefined, {
+    weekday: "long", day: "numeric", month: "long", timeZone,
+  }).format(day.startMs)}</p>;
+}
+
+export function TodayEntryAction() {
+  return <button className="today-add" type="button" disabled title="Manual entries are unavailable">
+    <span className="today-plus-mark" aria-hidden="true" /> Add entry
+  </button>;
+}

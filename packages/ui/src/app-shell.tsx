@@ -22,6 +22,7 @@ interface AppShellProps {
   children?: ReactNode;
   headingDetail?: ReactNode;
   headingAction?: ReactNode;
+  workspaceAction?: ReactNode;
   projectsLink?: boolean;
   headingRef?: Ref<HTMLHeadingElement>;
 }
@@ -32,25 +33,18 @@ export function AppShell({
   children,
   headingDetail,
   headingAction,
+  workspaceAction,
   headingRef,
   projectsLink = false,
 }: AppShellProps) {
   const page = destinations[destination];
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-destination={destination}>
       <header className="shell-sidebar">
         <div className="shell-brand">
           <span className="shell-mark" aria-hidden="true" />
           minuform
-        </div>
-        <div className="shell-workspace">
-          <span aria-hidden="true">P</span>
-          <div>
-            Personal workspace
-            {projectsLink && <a className="shell-projects-link" href={navigationMode === "hash" ? "#/projects" : "/projects"}
-              aria-current={destination === "projects" ? "page" : undefined}>Projects</a>}
-          </div>
         </div>
         <nav className="shell-navigation" aria-label="Primary">
           {navigation.map((key) => (
@@ -66,6 +60,15 @@ export function AppShell({
             </a>
           ))}
         </nav>
+        <div className="shell-workspace">
+          <span aria-hidden="true">P</span>
+          <div>
+            {destination === "today" ? <><strong>Personal</strong><small>Workspace</small></> : "Personal workspace"}
+            {projectsLink && <a className="shell-projects-link" href={navigationMode === "hash" ? "#/projects" : "/projects"}
+              aria-current={destination === "projects" ? "page" : undefined}>Projects</a>}
+          </div>
+          {workspaceAction && <div className="shell-workspace-action">{workspaceAction}</div>}
+        </div>
       </header>
       <main className="shell-main" aria-labelledby="page-title">
         <div className="shell-heading">

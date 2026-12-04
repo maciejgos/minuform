@@ -45,6 +45,21 @@ export interface TimerState {
   recovery: { minimumEndMs: number } | null;
 }
 
+export interface TimerDay {
+  startMs: number;
+  endMs: number;
+}
+
+export type TimerDayResult = (TimerState & {
+  entries: TimerEntry[];
+  recentProjectIds: string[];
+}) | Extract<TimerResult, { error: unknown }>;
+
+export interface TimerTransport {
+  read(day: TimerDay): Promise<TimerDayResult>;
+  execute(command: TimerCommand, key: string): Promise<TimerResult>;
+}
+
 export type TimerResult = (TimerState & { entry?: TimerEntry }) | {
   error: {
     code: "validation" | "unauthenticated" | "forbidden" | "not_found" |

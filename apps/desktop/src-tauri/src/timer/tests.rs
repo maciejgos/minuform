@@ -14,7 +14,7 @@ fn run_at(
     mutation: Option<Mutation>,
     clock: ClockReading,
 ) -> StoreResult<(Value, bool)> {
-    run(db, records, mutation, || Ok(clock))
+    run(db, records, mutation, None, || Ok(clock))
 }
 
 #[derive(Deserialize)]
@@ -336,7 +336,7 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
     let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
-    let invoke = |workspace: &str, mutation: Value| {
+    let request = |workspace: &str, mutation: Value, day: Value| {
         get_ipc_response(
             &webview,
             InvokeRequest {
@@ -344,7 +344,9 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
                 callback: CallbackFn(0),
                 error: CallbackFn(1),
                 url: "tauri://localhost".parse().unwrap(),
-                body: InvokeBody::Json(json!({"workspaceId": workspace, "mutation": mutation})),
+                body: InvokeBody::Json(
+                    json!({"workspaceId": workspace, "mutation": mutation, "day": day}),
+                ),
                 headers: Default::default(),
                 invoke_key: INVOKE_KEY.into(),
             },
@@ -352,6 +354,7 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
         .map(|body| body.deserialize::<Value>().unwrap())
     };
 
+    let invoke = |workspace: &str, mutation: Value| request(workspace, mutation, Value::Null);
     assert!(invoke(&Uuid::new_v4().to_string(), Value::Null).is_err());
     let workspace = &account.workspace_id;
     let send = |command| {
@@ -382,5 +385,26 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
     assert_eq!(completed["entry"]["sessionId"], switched["active"]["id"]);
     assert_eq!(invoke(workspace, stop).unwrap(), completed);
     assert!(invoke(workspace, Value::Null).unwrap()["active"].is_null());
+    let start = started["active"]["journal"]["openSinceMs"]
+        .as_i64()
+        .unwrap();
+    let day = json!({"startMs": start - 1, "endMs": start + 60_000});
+    let read = request(workspace, Value::Null, day.clone()).unwrap();
+    assert!(read["active"].is_null());
+    let entries = read["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    assert!(entries.contains(&completed["entry"]));
+    assert!(entries.contains(&switched["entry"]));
+    assert_eq!(read["recentProjectIds"], json!([project]));
+    assert!(request(&Uuid::new_v4().to_string(), Value::Null, day).is_err());
+    let following = request(
+        workspace,
+        Value::Null,
+        json!({"startMs": start + 60_000, "endMs": start + 120_000}),
+    )
+    .unwrap();
+    assert_eq!(following["entries"], json!([]));
+    assert_eq!(following["recentProjectIds"], json!([project]));
+
     fs::remove_dir_all(dir).unwrap();
 }

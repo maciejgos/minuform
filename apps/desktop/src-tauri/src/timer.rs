@@ -131,6 +131,13 @@ struct Session {
     journal: Journal,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TimerDay {
+    start_ms: i64,
+    end_ms: i64,
+}
+
 type StoreResult<T> = Result<T, Box<dyn std::error::Error>>;
 
 fn database(path: &Path) -> StoreResult<Connection> {
@@ -524,10 +531,40 @@ fn execute(
     Ok((result, true))
 }
 
+fn read_day(tx: &Transaction<'_>, day: TimerDay, view: &mut Value) -> StoreResult<()> {
+    let mut entries = tx.prepare(
+        "SELECT entry FROM timer_entries WHERE EXISTS (
+            SELECT 1 FROM json_each(entry, '$.segments') AS segment
+            WHERE json_extract(segment.value, '$.startMs') < ?2
+              AND (json_extract(segment.value, '$.endMs') > ?1
+                OR (json_extract(segment.value, '$.startMs') = ?1
+                  AND json_extract(segment.value, '$.endMs') = ?1))
+        )",
+    )?;
+    let entries = entries
+        .query_map(params![day.start_ms, day.end_ms], |row| {
+            row.get::<_, String>(0)
+        })?
+        .map(|row| Ok(serde_json::from_str::<Value>(&row?)?))
+        .collect::<StoreResult<Vec<_>>>()?;
+    let mut recent = tx.prepare(
+        "SELECT json_extract(entry, '$.category.projectId') AS project
+         FROM timer_entries GROUP BY project
+         ORDER BY max(json_extract(entry, '$.segments[#-1].endMs')) DESC, project",
+    )?;
+    let projects = recent
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<Result<Vec<_>, _>>()?;
+    view["entries"] = json!(entries);
+    view["recentProjectIds"] = json!(projects);
+    Ok(())
+}
+
 fn run(
     db: &mut Connection,
     records: &[Value],
     mutation: Option<Mutation>,
+    day: Option<TimerDay>,
     read_clock: impl FnOnce() -> Result<ClockReading, &'static str>,
 ) -> StoreResult<(Value, bool)> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -578,7 +615,7 @@ fn run(
     } else {
         (None, now, false)
     };
-    let outcome = match mutation {
+    let mut outcome = match mutation {
         Some(mutation) => execute(
             &tx,
             active.as_ref(),
@@ -590,6 +627,9 @@ fn run(
         )?,
         None => (view(active.as_ref(), elapsed_at, recovery), false),
     };
+    if let Some(day) = day {
+        read_day(&tx, day, &mut outcome.0)?;
+    }
     tx.commit()?;
     Ok(outcome)
 }
@@ -601,6 +641,7 @@ pub async fn timer_request<R: Runtime>(
     storage: State<'_, TimerStorage>,
     workspace_id: String,
     mutation: Option<Value>,
+    day: Option<TimerDay>,
 ) -> Result<Value, &'static str> {
     // Hold the auth lock through the local operation so account changes cannot race a write.
     let auth = state.lock().await;
@@ -628,19 +669,33 @@ pub async fn timer_request<R: Runtime>(
             ))
         }
     };
+    if day.as_ref().is_some_and(|day| {
+        mutation.is_some()
+            || day.start_ms < 0
+            || day.end_ms <= day.start_ms
+            || day.end_ms - day.start_ms > 172_800_000
+    }) {
+        return Ok(failure("validation", "Invalid day range."));
+    }
     let records = if mutation.as_ref().is_some_and(|mutation| {
         matches!(mutation.command, Command::Start(_) | Command::Switch { .. })
     }) {
         fs::read(catalog_path(&storage.app_data, &account)?)
             .ok()
-            .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
+            .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+            .and_then(|snapshot| {
+                snapshot
+                    .as_array()
+                    .or_else(|| snapshot.get("records")?.as_array())
+                    .cloned()
+            })
             .unwrap_or_default()
     } else {
         Vec::new()
     };
     let mut db = database(&path).map_err(|_| STORAGE_ERROR)?;
     let (result, changed) =
-        run(&mut db, &records, mutation, || storage.clock()).map_err(|_| STORAGE_ERROR)?;
+        run(&mut db, &records, mutation, day, || storage.clock()).map_err(|_| STORAGE_ERROR)?;
     if changed {
         let _ = app.emit("timer-changed", &workspace_id);
     }

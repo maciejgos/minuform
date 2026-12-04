@@ -18,18 +18,26 @@ pub enum CatalogRequest {
 fn last_synced(path: &Path) -> Value {
     fs::read(path)
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<Vec<Value>>(&bytes).ok())
+        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+        .filter(|snapshot| snapshot.is_array() || snapshot.get("records").is_some_and(Value::is_array))
         .map_or_else(
             || json!({"error": {"code": "validation", "message": "Connect to load Projects on this Mac."}}),
-            |records| json!({"records": records, "offline": true}),
+            |mut snapshot| {
+                // Older builds stored the record array directly.
+                if snapshot.is_array() {
+                    snapshot = json!({"records": snapshot});
+                }
+                snapshot["offline"] = json!(true);
+                snapshot
+            },
         )
 }
 
-fn cache_records(path: &Path, records: &Value) -> io::Result<()> {
+fn cache_records(path: &Path, snapshot: &Value) -> io::Result<()> {
     let directory = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
     fs::create_dir_all(directory)?;
     let temp = path.with_extension("tmp");
-    fs::write(&temp, records.to_string())?;
+    fs::write(&temp, snapshot.to_string())?;
     fs::rename(temp, path)
 }
 
@@ -106,7 +114,14 @@ pub async fn catalog_request(
     if success {
         if let Some(records) = result.get("records").filter(|records| records.is_array()) {
             // A cache write failure must not turn a committed server write into a failed save.
-            let _ = cache_records(&path, records);
+            let previous = last_synced(&path);
+            let mut snapshot = json!({"records": records});
+            for field in ["timeZone", "firstProjectId"] {
+                if let Some(value) = result.get(field).or_else(|| previous.get(field)) {
+                    snapshot[field] = value.clone();
+                }
+            }
+            let _ = cache_records(&path, &snapshot);
         }
     }
     Ok(result)
