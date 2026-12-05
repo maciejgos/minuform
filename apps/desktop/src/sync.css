@@ -49,7 +49,7 @@
   outline-offset: 3px;
 }
 
-.desktop-sync .today-actions > button {
+.sync-actions > button {
   min-block-size: 2rem;
   padding: 0.35rem 0.65rem;
   border: 1px solid var(--rule);
@@ -61,7 +61,7 @@
   cursor: pointer;
 }
 
-.desktop-sync .today-actions > button:disabled {
+.sync-actions > button:disabled {
   color: var(--muted);
   cursor: default;
 }

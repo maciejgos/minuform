@@ -151,7 +151,7 @@ function ConflictCard({ draft, catalog, workspaceId, transport, active }: {
           category: active.category, segments: active.journal.segments, version: active.version,
         }} catalog={catalog} openSinceMs={active.journal.openSinceMs} />}
     </div>
-    {!draft.pending && confirm === undefined && <div className="today-actions">
+    {!draft.pending && confirm === undefined && <div className="today-actions sync-actions">
       {current && (draft.local.deleted ?
         <button type="button" onClick={() => setConfirm({ choice: { entry: current } })}>Review deletion of saved version</button>
         : <button type="button" onClick={event => setEditor({ entry: current, trigger: event.currentTarget })}>Review and apply my edit</button>)}
@@ -159,7 +159,7 @@ function ConflictCard({ draft, catalog, workspaceId, transport, active }: {
     </div>}
     {!draft.pending && confirm === undefined && !draft.local.deleted && remaining.length > 0 &&
       <ol className="sync-segments">{remaining.map(({ range, segment }) => <li key={segment}>
-        <div className="today-actions">
+        <div className="today-actions sync-actions">
           <button type="button" disabled={range.startMs >= range.endMs}
             onClick={event => setEditor({ segment, trigger: event.currentTarget })}>Review segment {segment + 1}</button>
           <button type="button" onClick={() => setConfirm({ choice: segment })}>Discard segment {segment + 1}</button>
@@ -168,7 +168,7 @@ function ConflictCard({ draft, catalog, workspaceId, transport, active }: {
     {confirm !== undefined && <div className="entry-confirm">
       <p>{typeof confirm.choice === "object" ? `Delete saved version ${confirm.choice.entry.version}?`
         : confirm.choice === "discard" ? "Discard this local change?" : `Discard segment ${confirm.choice + 1}?`}</p>
-      <div className="today-actions">
+      <div className="today-actions sync-actions">
         <button type="button" autoFocus disabled={working} onClick={cancelConfirmation}>Cancel</button>
         <button type="button" disabled={working || (typeof confirm.choice === "object" && !current)}
           onClick={() => void act()}>{typeof confirm.choice === "object" ? "Confirm deletion" : "Confirm discard"}</button>
