@@ -5,7 +5,7 @@ import { catalogAt, resolveWorkCategory } from "@minuform/domain/catalog";
 import { entrySegments } from "@minuform/domain/entry";
 import { entryLocalTime, entryTimeChoices } from "@minuform/domain/local-day";
 import {
-  createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode,
+  createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode,
 } from "react";
 
 type Selection = { trigger: HTMLButtonElement; entry?: TimerEntry; recovery?: EntryRecovery };
@@ -74,7 +74,7 @@ function clientIsActive(record: CatalogRecord | undefined) {
 
 type Attempt = { command: EntryCommand; key: string };
 export type EntryRecovery = {
-  attempt: Attempt;
+  attempt?: Attempt;
   timeZone: string;
   draft: {
     entry?: TimerEntry;
@@ -86,26 +86,30 @@ export type EntryRecovery = {
     billable?: boolean;
   };
 };
-export function useEntryRecovery(workspaceId: string) {
-  const recoveryKey = `minuform.entry-save.v1.${workspaceId}`;
+export function useEntryRecovery(workspaceId: string, desktopDraftScope?: string) {
+  const recoveryKey = desktopDraftScope ? `minuform.entry-draft.v1.${desktopDraftScope}`
+    : `minuform.entry-save.v1.${workspaceId}`;
   const [entryRecovery, setEntryRecovery] = useState<EntryRecovery | null>();
   useEffect(() => {
     try {
-      const serialized = sessionStorage.getItem(recoveryKey);
+      const storage = desktopDraftScope ? localStorage : sessionStorage;
+      const serialized = storage.getItem(recoveryKey);
       setEntryRecovery(serialized ? JSON.parse(serialized) as EntryRecovery : null);
     } catch {
       setEntryRecovery(null);
     }
-  }, [recoveryKey]);
-  function updateEntryRecovery(recovery: EntryRecovery | null) {
-    setEntryRecovery(recovery);
+  }, [desktopDraftScope, recoveryKey]);
+  const updateEntryRecovery = useCallback((recovery: EntryRecovery | null) => {
     try {
-      if (recovery) sessionStorage.setItem(recoveryKey, JSON.stringify(recovery));
-      else sessionStorage.removeItem(recoveryKey);
+      const storage = desktopDraftScope ? localStorage : sessionStorage;
+      if (recovery) storage.setItem(recoveryKey, JSON.stringify(recovery));
+      else storage.removeItem(recoveryKey);
     } catch {
-      // The current view retains the attempt if session storage is unavailable.
+      if (desktopDraftScope) return false;
     }
-  }
+    setEntryRecovery(recovery);
+    return true;
+  }, [desktopDraftScope, recoveryKey]);
   return { entryRecovery, updateEntryRecovery };
 }
 
@@ -113,7 +117,7 @@ type Project = Extract<CatalogRecord, { kind: "project" }>;
 type Task = Extract<CatalogRecord, { kind: "task" }>;
 
 export function EntryEditor({ catalog, timeZone, selection, defaultProject, previousEnd, activeStart,
-  available, transport, onClose, onSaved, onRecovery }: {
+  available, transport, onClose, onSaved, onRecovery, persistDraft = false }: {
   catalog: CatalogSnapshot;
   timeZone: string;
   selection: Selection;
@@ -124,7 +128,8 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   transport: TimerTransport;
   onClose: () => void;
   onSaved: (entry: TimerEntry) => void;
-  onRecovery: (recovery: EntryRecovery | null) => void;
+  onRecovery: (recovery: EntryRecovery | null) => boolean;
+  persistDraft?: boolean;
 }) {
   const restored = selection.recovery?.draft;
   const [entry, setEntry] = useState(restored?.entry ?? selection.entry);
@@ -139,23 +144,43 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   const [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState(selection.recovery?.attempt);
   const [current, setCurrent] = useState<TimerEntry>();
-  const [message, setMessage] = useState(selection.recovery ? "Couldn’t confirm the save. Retry to check its result." : "");
+  const [message, setMessage] = useState(selection.recovery?.attempt ? "Couldn’t confirm the save. Retry to check its result." : "");
   const [confirm, setConfirm] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const saving = useRef(false);
+  const mounted = useRef(false);
   const confirmation = useRef<HTMLButtonElement>(null);
   const deleteAction = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const element = dialog.current;
+    mounted.current = true;
     element?.showModal();
-    return () => { element?.close(); };
+    return () => { mounted.current = false; element?.close(); };
   }, []);
   useEffect(() => {
     if (confirm) confirmation.current?.focus();
   }, [confirm]);
 
+  const draft = useMemo(() => ({ entry, start, end, projectId, taskId, description, billable }),
+    [entry, start, end, projectId, taskId, description, billable]);
+  const previousDraft = useRef(draft);
+  const [draftError, setDraftError] = useState(false);
+  useLayoutEffect(() => {
+    if (!persistDraft || draft === previousDraft.current || uncertain) return;
+    if (onRecovery({ timeZone, draft })) {
+      previousDraft.current = draft;
+      setDraftError(false);
+    } else {
+      setDraftError(true);
+    }
+  }, [draft, onRecovery, persistDraft, timeZone, uncertain]);
+
   function closeEditor() {
+    if (persistDraft && !uncertain && !onRecovery(null)) {
+      setDraftError(true);
+      return;
+    }
     dialog.current?.close();
     onClose();
   }
@@ -224,24 +249,37 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
 
   async function save(attempt: Attempt) {
     if (saving.current || !available) return;
+    if (!onRecovery({ attempt, timeZone, draft })) {
+      setDraftError(true);
+      return;
+    }
+    setDraftError(false);
     saving.current = true;
     setPending(true);
     setMessage("");
-    onRecovery({ attempt, timeZone, draft: { entry, start, end, projectId, taskId, description, billable } });
     try {
       const result = await transport.execute(attempt.command, attempt.key);
+      if (persistDraft && !mounted.current) return;
       if ("error" in result) {
         if (result.error.code === "unauthenticated") {
           setUncertain(attempt);
           setMessage("Sign in again, then retry to check this save.");
           return;
         }
-        onRecovery(null);
+        if (!onRecovery(persistDraft ? { timeZone, draft } : null)) {
+          setDraftError(true);
+          setUncertain(attempt);
+          return;
+        }
         setUncertain(undefined);
         setCurrent(result.error.current);
         setMessage(result.error.message);
       } else if (result.entry) {
-        onRecovery(null);
+        if (!onRecovery(null)) {
+          setDraftError(true);
+          setUncertain(attempt);
+          return;
+        }
         dialog.current?.close();
         onSaved(result.entry);
       } else {
@@ -314,6 +352,7 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
       <p className="entry-duration">Duration <strong>{durationMs === undefined ? "—"
         : `${Math.floor(durationMs / 3_600_000)}h ${Math.floor(durationMs / 60_000) % 60}m${durationMs % 60_000 >= 1000 ? ` ${Math.floor(durationMs / 1000) % 60}s` : ""}`}</strong></p>
       {!readOnly && !available && <p className="entry-error">Connect to save changes.</p>}
+      {draftError && <p className="entry-error" role="alert">Couldn’t update the recovery draft on this Mac.</p>}
       {message && <p className="entry-error" role="alert">{message}</p>}
       {current && <section className="entry-confirm" aria-label="Current saved version">
         <p>Saved version {current.version} · {current.category.description || "No description"} · {current.category.billable ? "Billable" : "Non-billable"}</p>

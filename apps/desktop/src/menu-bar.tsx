@@ -63,8 +63,9 @@ function MenuBarStatus({ workspaceId, showElapsed, subscribe }: {
   return null;
 }
 
-function MenuBarWorkspace({ workspaceId, offline, showElapsed }: {
+function MenuBarWorkspace({ workspaceId, desktopDraftScope, offline, showElapsed }: {
   workspaceId: string;
+  desktopDraftScope: string;
   offline: boolean;
   showElapsed: boolean;
 }) {
@@ -75,7 +76,7 @@ function MenuBarWorkspace({ workspaceId, offline, showElapsed }: {
     <MenuBarStatus workspaceId={workspaceId} showElapsed={showElapsed} subscribe={timer.subscribe} />
     <FirstProjectGate transport={catalogTransport} offline={offline} alternateSetup={setupInMain}>
       {catalog => <TodayEntryControls>
-        <Today workspaceId={workspaceId} catalog={catalog} {...timer} local offline={offline}
+        <Today workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} local offline={offline}
           compact={{ openMain }} />
       </TodayEntryControls>}
     </FirstProjectGate>
@@ -111,8 +112,8 @@ export function MenuBar() {
       <p role="status">{message}</p>
       <button type="button" onClick={openMain}>Open Minuform</button>
     </div>}>
-      {(_, account, offline) => <MenuBarWorkspace key={account.workspaceId}
-        workspaceId={account.workspaceId} offline={offline} showElapsed={showElapsed} />}
+      {(_, account, offline) => <MenuBarWorkspace key={`${account.userId}:${account.workspaceId}`}
+        workspaceId={account.workspaceId} desktopDraftScope={`${account.userId}:${account.workspaceId}:menu-bar`} offline={offline} showElapsed={showElapsed} />}
     </DesktopAuth>
   </main>;
 }
