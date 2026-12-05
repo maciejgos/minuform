@@ -1,3 +1,4 @@
+mod conflict;
 mod entry;
 pub(crate) mod sync;
 
@@ -12,6 +13,7 @@ use sha2::{Digest, Sha256};
 use std::ffi::{c_char, c_int, c_void, CStr};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use std::time::{SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Runtime, State};
 use uuid::Uuid;
@@ -176,7 +178,7 @@ fn database(path: &Path) -> StoreResult<Connection> {
             "ALTER TABLE active_timer ADD COLUMN clock_reference TEXT;
              PRAGMA user_version = 2;",
         )?,
-        2 | 3 => {}
+        2..=4 => {}
         _ => return Err(STORAGE_ERROR.into()),
     }
     if version < 3 {
@@ -185,6 +187,18 @@ fn database(path: &Path) -> StoreResult<Connection> {
              ALTER TABLE timer_outbox ADD COLUMN blocks_pending INTEGER NOT NULL DEFAULT 0;
              CREATE TABLE sync_cursor (slot INTEGER PRIMARY KEY CHECK (slot = 1), token TEXT NOT NULL);
              PRAGMA user_version = 3;",
+        )?;
+    }
+    if version < 4 {
+        tx.execute_batch(
+            "CREATE TABLE timer_conflicts (
+                id TEXT PRIMARY KEY, session_id TEXT NOT NULL, draft TEXT NOT NULL,
+                pending_key TEXT UNIQUE, pending_segment INTEGER, server_entry TEXT,
+                resolved_segments TEXT NOT NULL DEFAULT '[]', retry_error TEXT
+             );
+             ALTER TABLE timer_outbox ADD COLUMN reviewed INTEGER NOT NULL DEFAULT 0;
+             DELETE FROM sync_cursor;
+             PRAGMA user_version = 4;",
         )?;
     }
     tx.commit()?;
@@ -267,12 +281,14 @@ impl ClockReading {
 pub struct TimerStorage {
     app_data: PathBuf,
     boot_id: Uuid,
+    sync_health: Mutex<Option<(PathBuf, bool)>>,
 }
 
 impl TimerStorage {
     pub fn new(app_data: PathBuf) -> Self {
         Self {
             app_data,
+            sync_health: Mutex::new(None),
             // A process-local reference still detects jumps if the kernel ID is unavailable.
             boot_id: boot_session_id().unwrap_or_else(Uuid::new_v4),
         }
@@ -362,6 +378,7 @@ fn execute(
     clock: ClockReading,
     recovery: bool,
     elapsed_at: i64,
+    resolution: Option<&conflict::Resolution>,
 ) -> StoreResult<(Value, bool)> {
     let now = clock.wall_ms;
     let key = mutation.key.to_string();
@@ -385,6 +402,12 @@ fn execute(
         };
     }
 
+    if let Some(resolution) = resolution {
+        if !conflict::permits(tx, resolution, Some(&mutation.command))? {
+            return error("validation", "This draft changed or the interval extends outside the recorded segment.");
+        }
+    }
+
     let entry_command = match &mutation.command {
         Command::AddEntry(details) => Some((None, Some(details))),
         Command::EditEntry { version, details } => Some((Some(version), Some(details))),
@@ -392,7 +415,14 @@ fn execute(
         _ => None,
     };
     if let Some((version, details)) = entry_command {
-        let entry = entry::mutate(tx, version, details, records, active.map(|session| &session.journal), now)?;
+        let entry = entry::mutate(
+            tx,
+            version,
+            details,
+            records,
+            active.map(|session| &session.journal),
+            now,
+        )?;
         if entry.get("error").is_some() {
             return Ok((entry, false));
         }
@@ -403,7 +433,9 @@ fn execute(
     }
 
     let (version, target, transition, edited_end) = match &mutation.command {
-        Command::AddEntry(_) | Command::EditEntry { .. } | Command::DeleteEntry(_) => unreachable!(),
+        Command::AddEntry(_) | Command::EditEntry { .. } | Command::DeleteEntry(_) => {
+            unreachable!()
+        }
         Command::Start(target) => (None, Some(target), None, None),
         Command::Pause(version) => (Some(version), None, Some(Transition::Pause), None),
         Command::Resume(version) => (Some(version), None, Some(Transition::Resume), None),
@@ -565,7 +597,13 @@ fn execute(
     Ok((result, true))
 }
 
-fn save_mutation(tx: &Transaction<'_>, key: &str, now: i64, command: &str, result: &Value) -> StoreResult<()> {
+fn save_mutation(
+    tx: &Transaction<'_>,
+    key: &str,
+    now: i64,
+    command: &str,
+    result: &Value,
+) -> StoreResult<()> {
     save_receipt(tx, key, command, result)?;
     tx.execute(
         "INSERT INTO timer_outbox (key, occurred_at_ms, command, result) VALUES (?1, ?2, ?3, ?4)",
@@ -608,9 +646,18 @@ fn run(
     records: &[Value],
     mutation: Option<Mutation>,
     day: Option<TimerDay>,
+    resolution: Option<conflict::Resolution>,
     read_clock: impl FnOnce() -> Result<ClockReading, &'static str>,
 ) -> StoreResult<(Value, bool)> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    if let (Some(resolution), None) = (&resolution, &mutation) {
+        if !conflict::permits(&tx, resolution, None)? {
+            return Ok((failure("validation", "This draft changed. Review it again."), false));
+        }
+        conflict::finish(&tx, &resolution.id, resolution.segment)?;
+        tx.commit()?;
+        return Ok((json!({ "discarded": true }), true));
+    }
     let clock = read_clock()?;
     let now = clock.wall_ms;
     let row = tx
@@ -658,6 +705,7 @@ fn run(
     } else {
         (None, now, false)
     };
+    let key = mutation.as_ref().map(|mutation| mutation.key.to_string());
     let mut outcome = match mutation {
         Some(mutation) => execute(
             &tx,
@@ -667,9 +715,16 @@ fn run(
             clock,
             recovery,
             elapsed_at,
+            resolution.as_ref(),
         )?,
         None => (view(active.as_ref(), elapsed_at, recovery), false),
     };
+    if let Some(resolution) = resolution.filter(|_| outcome.1) {
+        tx.execute(
+            "UPDATE timer_conflicts SET pending_key = ?1, pending_segment = ?2, retry_error = NULL WHERE id = ?3",
+            params![key, resolution.segment, resolution.id],
+        )?;
+    }
     if let Some(day) = day {
         read_day(&tx, day, &mut outcome.0)?;
     }
@@ -677,7 +732,10 @@ fn run(
     Ok(outcome)
 }
 
-fn timer_path(storage: &TimerStorage, account: &crate::auth::Account) -> Result<PathBuf, &'static str> {
+fn timer_path(
+    storage: &TimerStorage,
+    account: &crate::auth::Account,
+) -> Result<PathBuf, &'static str> {
     let scope = format!(
         "{}:{}:{}",
         auth_origin()?.origin().ascii_serialization(),
@@ -699,6 +757,8 @@ pub async fn timer_request<R: Runtime>(
     workspace_id: String,
     mutation: Option<Value>,
     day: Option<TimerDay>,
+    sync_status: Option<bool>,
+    resolution: Option<Value>,
 ) -> Result<Value, &'static str> {
     // Hold the auth lock through the local operation so account changes cannot race a write.
     let auth = state.lock().await;
@@ -707,6 +767,18 @@ pub async fn timer_request<R: Runtime>(
         return Err("Workspace changed. Sign in again to continue.");
     }
     let path = timer_path(&storage, &account)?;
+    if sync_status == Some(true) {
+        let mut db = database(&path).map_err(|_| STORAGE_ERROR)?;
+        let snapshot = db.transaction().map_err(|_| STORAGE_ERROR)?;
+        let mut status = conflict::read(&snapshot).map_err(|_| STORAGE_ERROR)?;
+        status["reachable"] = json!(storage.sync_health.lock().map_err(|_| STORAGE_ERROR)?
+            .as_ref().filter(|(scope, _)| scope == &path).map(|(_, healthy)| *healthy));
+        return Ok(status);
+    }
+    let resolution = resolution
+        .map(serde_json::from_value)
+        .transpose()
+        .map_err(|_| "Invalid conflict resolution.")?;
     let mutation: Option<Mutation> = match mutation.map(serde_json::from_value).transpose() {
         Ok(mutation) => mutation,
         Err(_) => {
@@ -718,6 +790,7 @@ pub async fn timer_request<R: Runtime>(
     };
     if day.as_ref().is_some_and(|day| {
         mutation.is_some()
+            || resolution.is_some()
             || day.start_ms < 0
             || day.end_ms <= day.start_ms
             || day.end_ms - day.start_ms > 33 * 86_400_000
@@ -745,8 +818,10 @@ pub async fn timer_request<R: Runtime>(
         Vec::new()
     };
     let mut db = database(&path).map_err(|_| STORAGE_ERROR)?;
-    let (result, changed) =
-        run(&mut db, &records, mutation, day, || storage.clock()).map_err(|_| STORAGE_ERROR)?;
+    let (result, changed) = run(&mut db, &records, mutation, day, resolution, || {
+        storage.clock()
+    })
+    .map_err(|_| STORAGE_ERROR)?;
     if changed {
         let _ = app.emit("timer-changed", &workspace_id);
     }

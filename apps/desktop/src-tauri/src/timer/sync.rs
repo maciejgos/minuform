@@ -107,6 +107,7 @@ fn acknowledge(path: &Path, key: &str, rejection: Option<&Value>) -> StoreResult
         // A rejected optimistic write needs authoritative state even when no new revision exists.
         tx.execute("DELETE FROM sync_cursor", [])?;
     } else {
+        super::conflict::confirmed(&tx, key)?;
         tx.execute("DELETE FROM timer_outbox WHERE key = ?1", [key])?;
     }
     tx.commit()?;
@@ -166,6 +167,7 @@ fn apply(
     }
     let mut changed = false;
     if reset {
+        super::conflict::capture(&tx, clock)?;
         changed = tx.execute("DELETE FROM timer_entries", [])? != 0;
         tx.execute(
             "UPDATE timer_outbox SET blocks_pending = 0 WHERE blocks_pending = 1",
@@ -181,6 +183,9 @@ fn apply(
     }
     if let Some(active) = latest_active {
         changed |= apply_active(&tx, active, clock)?;
+    }
+    if reset || changed {
+        super::conflict::apply_server_versions(&tx)?;
     }
     tx.execute("INSERT OR REPLACE INTO sync_cursor VALUES (1, ?1)", [token])?;
     tx.commit()?;
@@ -198,11 +203,31 @@ async fn sync_workspace(app: &AppHandle) -> StoreResult<()> {
         };
         (timer_path(&storage, &account)?, account.workspace_id, token)
     };
+    let result = sync_path(app, &storage, &path, &workspace_id, &token).await;
+    let mut health = storage
+        .sync_health
+        .lock()
+        .map_err(|_| "Couldn’t read sync status.")?;
+    let healthy = result.is_ok();
+    if health.as_ref() != Some(&(path.clone(), healthy)) {
+        *health = Some((path, healthy));
+        let _ = app.emit("timer-sync-changed", &workspace_id);
+    }
+    result
+}
+
+async fn sync_path(
+    app: &AppHandle,
+    storage: &TimerStorage,
+    path: &Path,
+    workspace_id: &str,
+    token: &str,
+) -> StoreResult<()> {
     let base = auth_origin()?.join(&format!("/api/v1/workspaces/{workspace_id}/sync/"))?;
     let http = client()?;
     for _ in 0..100 {
         let (pending, blocked) = {
-            let db = database(&path)?;
+            let db = database(path)?;
             let Some(pending) = next_pending(&db)? else {
                 break;
             };
@@ -213,7 +238,7 @@ async fn sync_workspace(app: &AppHandle) -> StoreResult<()> {
             json!({"error": {"code": "dependency_conflict", "message": "An earlier change needs review."}})
         } else {
             http.post(base.join("push")?)
-                .bearer_auth(&token)
+                .bearer_auth(token)
                 .json(&pending.request())
                 .send()
                 .await?
@@ -224,11 +249,12 @@ async fn sync_workspace(app: &AppHandle) -> StoreResult<()> {
         if result.get("error").is_none() && result.get("active").is_none() {
             return Err("Invalid sync receipt".into());
         }
-        acknowledge(&path, &pending.key, result.get("error"))?;
+        acknowledge(path, &pending.key, result.get("error"))?;
+        let _ = app.emit("timer-sync-changed", &workspace_id);
     }
 
     let mut cursor: Option<String> = {
-        let db = database(&path)?;
+        let db = database(path)?;
         if next_pending(&db)?.is_some() {
             return Ok(());
         }
@@ -243,7 +269,7 @@ async fn sync_workspace(app: &AppHandle) -> StoreResult<()> {
         let response = http
             .get(base.join("pull")?)
             .query(&[("cursor", position)])
-            .bearer_auth(&token)
+            .bearer_auth(token)
             .send()
             .await?;
         if response.status() == StatusCode::CONFLICT {
@@ -252,7 +278,7 @@ async fn sync_workspace(app: &AppHandle) -> StoreResult<()> {
         let page: Page = response.error_for_status()?.json().await?;
         changes.extend(page.changes);
         if !page.has_more {
-            if apply(&path, &page.cursor, changes, false, storage.clock()?)? {
+            if apply(path, &page.cursor, changes, false, storage.clock()?)? {
                 let _ = app.emit("timer-changed", &workspace_id);
             }
             return Ok(());
@@ -262,7 +288,7 @@ async fn sync_workspace(app: &AppHandle) -> StoreResult<()> {
 
     let snapshot: Snapshot = http
         .get(base.join("bootstrap")?)
-        .bearer_auth(&token)
+        .bearer_auth(token)
         .send()
         .await?
         .error_for_status()?
@@ -278,9 +304,10 @@ async fn sync_workspace(app: &AppHandle) -> StoreResult<()> {
             .map(|entry| Change::Entry { entry }),
     )
     .collect();
-    if apply(&path, &snapshot.cursor, changes, true, storage.clock()?)? {
+    if apply(path, &snapshot.cursor, changes, true, storage.clock()?)? {
         let _ = app.emit("timer-changed", &workspace_id);
     }
+    let _ = app.emit("timer-sync-changed", &workspace_id);
     Ok(())
 }
 
@@ -430,7 +457,7 @@ mod tests {
             &key,
             10,
             r#"{"action":"start"}"#,
-            &json!({"active": {"id": session_id}}),
+            &json!({"active": {"id": session_id, "journal": {"segments": [], "openSinceMs": 10}}}),
         )
         .unwrap();
         tx.commit().unwrap();
@@ -468,6 +495,185 @@ mod tests {
         assert!(saved.0.contains(&session_id));
         assert_eq!(saved.1, error.to_string());
         assert!(!saved.2);
+        drop(db);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn losing_timer_keeps_segments_across_restart_and_failed_recovery() {
+        let directory = std::env::temp_dir().join(format!("minuform-sync-{}", Uuid::new_v4()));
+        let path = directory.join("journal.sqlite3");
+        let project_id = Uuid::new_v4();
+        let records = vec![json!({
+            "kind": "project", "id": project_id, "archived": false, "clientId": null,
+            "billable": false, "effectiveAt": "1970-01-01T00:00:00Z", "version": 1
+        })];
+        let clock = |ms| ClockReading {
+            boot_id: Uuid::nil(),
+            wall_ms: ms,
+            continuous_ms: ms,
+        };
+        let mut db = database(&path).unwrap();
+        let start = Uuid::new_v4();
+        let change = |db: &mut Connection, key: Uuid, command: Value, ms| {
+            let mutation =
+                serde_json::from_value(json!({ "key": key, "command": command })).unwrap();
+            super::super::run(db, &records, Some(mutation), None, None, || Ok(clock(ms)))
+                .unwrap()
+                .0
+        };
+        let started = change(
+            &mut db,
+            start,
+            json!({
+                "action": "start", "projectId": project_id, "taskId": null, "description": "Losing timer"
+            }),
+            10,
+        );
+        let id = started["active"]["id"].clone();
+        let pause = Uuid::new_v4();
+        assert_eq!(
+            change(
+                &mut db,
+                pause,
+                json!({
+                    "action": "pause", "sessionId": id, "expectedVersion": 1
+                }),
+                20
+            )["elapsedMs"],
+            10
+        );
+        let resume = Uuid::new_v4();
+        assert_eq!(
+            change(
+                &mut db,
+                resume,
+                json!({
+                    "action": "resume", "sessionId": id, "expectedVersion": 2
+                }),
+                30
+            )["active"]["version"],
+            3
+        );
+        drop(db);
+        acknowledge(
+            &path,
+            &start.to_string(),
+            Some(&json!({"code": "active_timer"})),
+        )
+        .unwrap();
+        for key in [pause, resume] {
+            let db = database(&path).unwrap();
+            let pending = next_pending(&db).unwrap().unwrap();
+            assert_eq!(pending.key, key.to_string());
+            assert!(pending.blocked_by_conflict(&db).unwrap());
+            acknowledge(
+                &path,
+                &pending.key,
+                Some(&json!({"code": "dependency_conflict"})),
+            )
+            .unwrap();
+        }
+        let winning_id = Uuid::new_v4();
+        let winner = serde_json::from_value(json!({
+            "id": winning_id, "version": 1, "category": started["active"]["category"],
+            "journal": { "segments": [], "openSinceMs": 35 }
+        }))
+        .unwrap();
+        apply(
+            &path,
+            "reconciled",
+            vec![Change::Active {
+                active: Some(winner),
+            }],
+            true,
+            clock(40),
+        )
+        .unwrap();
+        let mut db = database(&path).unwrap();
+        let sample = super::super::conflict::read(&db).unwrap();
+        assert_eq!(sample["active"]["id"], json!(winning_id));
+        assert_eq!(sample["drafts"].as_array().unwrap().len(), 1);
+        let draft = &sample["drafts"][0];
+        assert_eq!(
+            draft["local"]["segments"],
+            json!([
+                { "startMs": 10, "endMs": 20 }, { "startMs": 30, "endMs": 40 }
+            ])
+        );
+        let draft_id = draft["id"].as_str().unwrap();
+        let resolve = |db: &mut Connection, key: Uuid, end| {
+            let mutation = serde_json::from_value(json!({ "key": key, "command": {
+                "action": "add_entry", "projectId": project_id, "taskId": null, "description": "",
+                "startMs": 31, "endMs": end, "billable": false
+            }}))
+            .unwrap();
+            super::super::run(
+                db,
+                &records,
+                Some(mutation),
+                None,
+                Some(super::super::conflict::Resolution {
+                    id: draft_id.to_owned(),
+                    segment: Some(1),
+                }),
+                || Ok(clock(41)),
+            )
+            .unwrap()
+            .0
+        };
+        assert_eq!(
+            resolve(&mut db, Uuid::new_v4(), 42)["error"]["code"],
+            "validation"
+        );
+        assert_eq!(
+            resolve(&mut db, Uuid::new_v4(), 38)["error"]["code"],
+            "overlap"
+        );
+        let key = Uuid::new_v4();
+        let accepted = resolve(&mut db, key, 35);
+        assert_eq!(accepted["entry"]["durationMs"], 4);
+        drop(db);
+
+        let mut db = database(&path).unwrap();
+        assert_eq!(
+            super::super::conflict::read(&db).unwrap()["drafts"][0]["pending"],
+            true
+        );
+        assert_eq!(resolve(&mut db, key, 35), accepted);
+        let failure = json!({"code": "overlap", "message": "Server overlap"});
+        acknowledge(&path, &key.to_string(), Some(&failure)).unwrap();
+        apply(&path, "retry", vec![], true, clock(45)).unwrap();
+        let after = super::super::conflict::read(&db).unwrap();
+        assert_eq!(after["drafts"].as_array().unwrap().len(), 1);
+        assert_eq!(after["drafts"][0]["retryError"], failure);
+        assert_eq!(after["drafts"][0]["resolvedSegments"], json!([]));
+        assert_eq!(after["drafts"][0]["pending"], false);
+        assert_eq!(after["drafts"][0]["local"], draft["local"]);
+
+        let next = Uuid::new_v4();
+        assert_eq!(resolve(&mut db, next, 34)["entry"]["durationMs"], 3);
+        acknowledge(&path, &next.to_string(), None).unwrap();
+        assert_eq!(
+            super::super::conflict::read(&db).unwrap()["drafts"][0]["resolvedSegments"],
+            json!([1])
+        );
+        super::super::run(
+            &mut db,
+            &records,
+            None,
+            None,
+            Some(super::super::conflict::Resolution {
+                id: draft_id.to_owned(),
+                segment: Some(0),
+            }),
+            || Ok(clock(46)),
+        )
+        .unwrap();
+        assert_eq!(
+            super::super::conflict::read(&db).unwrap()["drafts"],
+            json!([])
+        );
         drop(db);
         std::fs::remove_dir_all(directory).unwrap();
     }

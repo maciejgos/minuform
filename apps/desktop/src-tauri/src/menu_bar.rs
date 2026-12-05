@@ -12,7 +12,7 @@ use tauri::{
     menu::{MenuItem, WINDOW_SUBMENU_ID},
     tray::{MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent},
     utils::config::{BackgroundThrottlingPolicy, WebviewUrl},
-    App, AppHandle, Manager, PhysicalPosition, Rect, WebviewWindow, WebviewWindowBuilder,
+    App, AppHandle, Emitter, Manager, PhysicalPosition, Rect, WebviewWindow, WebviewWindowBuilder,
     WindowEvent,
 };
 
@@ -164,11 +164,16 @@ pub fn menu_bar_action(
     app: AppHandle,
     window: WebviewWindow,
     open_main: bool,
+    review_sync: Option<bool>,
 ) -> tauri::Result<()> {
     if window.label() != LABEL {
         return Ok(());
     }
-    dismiss(&app, &window, open_main)
+    dismiss(&app, &window, open_main)?;
+    if open_main && review_sync == Some(true) {
+        app.emit_to("main", "review-sync", ())?;
+    }
+    Ok(())
 }
 
 fn dismiss(app: &AppHandle, window: &WebviewWindow, open_main: bool) -> tauri::Result<()> {

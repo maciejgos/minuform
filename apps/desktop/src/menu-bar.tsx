@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { FirstProjectGate } from "@minuform/ui/onboarding";
 import { Today, TodayEntryControls, useElapsedTime } from "@minuform/ui/today";
 import { useEffect, useState } from "react";
+import { DesktopSync } from "./sync";
 import { DesktopAuth } from "./auth";
 import { useDesktopCatalog } from "./projects";
 import { useDesktopTimer } from "./timer";
@@ -15,7 +16,11 @@ function setTitle(title: string | null) {
 }
 
 function openMain() {
-  void invoke("menu_bar_action", { openMain: true }).catch(() => undefined);
+  showMain(false);
+}
+
+function showMain(reviewSync: boolean) {
+  void invoke("menu_bar_action", { openMain: true, reviewSync }).catch(() => undefined);
 }
 
 const setupInMain = <div className="menu-bar-empty">
@@ -63,10 +68,11 @@ function MenuBarStatus({ workspaceId, showElapsed, subscribe }: {
   return null;
 }
 
-function MenuBarWorkspace({ workspaceId, desktopDraftScope, offline, showElapsed }: {
+function MenuBarWorkspace({ workspaceId, desktopDraftScope, offline, authStatus, showElapsed }: {
   workspaceId: string;
   desktopDraftScope: string;
   offline: boolean;
+  authStatus: "active" | "offline" | "expired";
   showElapsed: boolean;
 }) {
   const catalogTransport = useDesktopCatalog(workspaceId);
@@ -77,7 +83,8 @@ function MenuBarWorkspace({ workspaceId, desktopDraftScope, offline, showElapsed
     <FirstProjectGate transport={catalogTransport} offline={offline} alternateSetup={setupInMain}>
       {catalog => <TodayEntryControls>
         <Today workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} local offline={offline}
-          compact={{ openMain }} />
+          compact />
+        <DesktopSync workspaceId={workspaceId} catalog={catalog} timer={timer} authStatus={authStatus} openMain={showMain} />
       </TodayEntryControls>}
     </FirstProjectGate>
   </>;
@@ -112,8 +119,8 @@ export function MenuBar() {
       <p role="status">{message}</p>
       <button type="button" onClick={openMain}>Open Minuform</button>
     </div>}>
-      {(_, account, offline) => <MenuBarWorkspace key={`${account.userId}:${account.workspaceId}`}
-        workspaceId={account.workspaceId} desktopDraftScope={`${account.userId}:${account.workspaceId}:menu-bar`} offline={offline} showElapsed={showElapsed} />}
+      {(_, account, offline, authStatus) => <MenuBarWorkspace key={`${account.userId}:${account.workspaceId}`}
+        workspaceId={account.workspaceId} desktopDraftScope={`${account.userId}:${account.workspaceId}:menu-bar`} offline={offline} authStatus={authStatus} showElapsed={showElapsed} />}
     </DesktopAuth>
   </main>;
 }

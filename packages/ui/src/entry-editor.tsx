@@ -27,15 +27,16 @@ export function useTodayEntryControls() {
 }
 
 type TimeField = { local: string; choice?: number };
-function timeField(ms: number, zone: string): TimeField {
+export function timeField(ms: number, zone: string): TimeField {
   return { local: entryLocalTime(ms, zone), choice: ms };
 }
 
-function EntryTimeInput({ label, value, choices, error, onChange }: {
+function EntryTimeInput({ label, value, choices, error, precise, onChange }: {
   label: "Start" | "End";
   value: TimeField;
   choices: ReturnType<typeof entryTimeChoices>;
   error?: string;
+  precise?: boolean;
   onChange: (value: TimeField) => void;
 }) {
   const [date, time = ""] = value.local.split("T");
@@ -49,7 +50,7 @@ function EntryTimeInput({ label, value, choices, error, onChange }: {
       <input id={`${id}-date`} type="date" required value={date} aria-label={`${label} date`}
         aria-invalid={!!message || undefined} aria-describedby={describedBy}
         onChange={event => onChange({ local: `${event.target.value}T${time}` })} />
-      <input id={`${id}-time`} type="time" required value={minute} aria-label={`${label} time`}
+      <input id={`${id}-time`} type="time" step={precise ? "0.001" : undefined} required value={precise ? time : minute} aria-label={`${label} time`}
         aria-invalid={!!message || undefined} aria-describedby={describedBy}
         onChange={event => onChange({ local: `${date}T${event.target.value}` })} />
     </div>
@@ -117,7 +118,7 @@ type Project = Extract<CatalogRecord, { kind: "project" }>;
 type Task = Extract<CatalogRecord, { kind: "task" }>;
 
 export function EntryEditor({ catalog, timeZone, selection, defaultProject, previousEnd, activeStart,
-  available, transport, onClose, onSaved, onRecovery, persistDraft = false }: {
+  available, transport, onClose, onSaved, onRecovery, persistDraft = false, recovering = false }: {
   catalog: CatalogSnapshot;
   timeZone: string;
   selection: Selection;
@@ -130,6 +131,7 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   onSaved: (entry: TimerEntry) => void;
   onRecovery: (recovery: EntryRecovery | null) => boolean;
   persistDraft?: boolean;
+  recovering?: boolean;
 }) {
   const restored = selection.recovery?.draft;
   const [entry, setEntry] = useState(restored?.entry ?? selection.entry);
@@ -303,7 +305,7 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
     void save({ command, key: crypto.randomUUID() });
   }
 
-  const title = entry ? readOnly ? "View entry" : "Edit entry" : "Add entry";
+  const title = recovering ? (entry ? "Resolve entry conflict" : "Recover time") : entry ? readOnly ? "View entry" : "Edit entry" : "Add entry";
   const draftDisabled = pending || !!uncertain || readOnly || confirm;
   return <dialog ref={dialog} className="entry-panel" aria-labelledby="entry-editor-title" onCancel={event => {
     event.preventDefault();
@@ -319,8 +321,8 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
     <form className="today-form entry-form" aria-busy={pending} onSubmit={submit}>
       <fieldset disabled={draftDisabled}>
         <div className="entry-times">
-          <EntryTimeInput label="Start" value={start} choices={startChoices} error={readOnly ? undefined : startError} onChange={setStart} />
-          <EntryTimeInput label="End" value={end} choices={endChoices} error={readOnly ? undefined : endError} onChange={setEnd} />
+          <EntryTimeInput label="Start" precise={recovering} value={start} choices={startChoices} error={readOnly ? undefined : startError} onChange={setStart} />
+          <EntryTimeInput label="End" precise={recovering} value={end} choices={endChoices} error={readOnly ? undefined : endError} onChange={setEnd} />
         </div>
         <label>Project
           <select required value={projectId} aria-invalid={!!projectError || undefined}
@@ -351,17 +353,20 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
       </fieldset>
       <p className="entry-duration">Duration <strong>{durationMs === undefined ? "—"
         : `${Math.floor(durationMs / 3_600_000)}h ${Math.floor(durationMs / 60_000) % 60}m${durationMs % 60_000 >= 1000 ? ` ${Math.floor(durationMs / 1000) % 60}s` : ""}`}</strong></p>
+      {recovering && <p className="today-muted">{entry
+        ? "The draft stays on this Mac until the save syncs."
+        : "Save the interval you want to keep. Time trimmed from this segment will be discarded after it syncs."}</p>}
       {!readOnly && !available && <p className="entry-error">Connect to save changes.</p>}
       {draftError && <p className="entry-error" role="alert">Couldn’t update the recovery draft on this Mac.</p>}
       {message && <p className="entry-error" role="alert">{message}</p>}
       {current && <section className="entry-confirm" aria-label="Current saved version">
-        <p>Saved version {current.version} · {current.category.description || "No description"} · {current.category.billable ? "Billable" : "Non-billable"}</p>
+        <p>{current.deleted ? "Deleted version" : "Saved version"} {current.version} · {current.category.description || "No description"} · {current.category.billable ? "Billable" : "Non-billable"}</p>
         <p>{entryLocalTime(current.segments[0].startMs, timeZone).replace("T", " ")} – {entryLocalTime(current.segments.at(-1)!.endMs, timeZone).replace("T", " ")}</p>
         <p>{catalog.records.flatMap(record => (record.kind === "project" && record.id === current.category.projectId) ||
           (record.kind === "task" && record.id === current.category.taskId) ? [record.name] : []).join(" · ") || "Project unavailable"}</p>
-        <button type="button" onClick={() => { setEntry(current); setCurrent(undefined); setConfirm(false); setMessage(""); }}>
-          Keep my draft and use this version
-        </button>
+        {!current.deleted && !current.finalized && <button type="button" onClick={() => {
+          setEntry(current); setCurrent(undefined); setConfirm(false); setMessage("");
+        }}>Keep my draft and use this version</button>}
       </section>}
       {confirm && !uncertain && entry && !current && <section className="entry-confirm" aria-label="Confirm deletion">
         <p>Delete this entry from your work record?</p>
@@ -376,9 +381,9 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
         {uncertain ? <button className="today-primary" type="button" disabled={pending || !available}
           onClick={() => void save(uncertain)}>{pending ? "Checking…" : "Retry save"}</button>
           : !readOnly && !confirm && <button className="today-primary" type="submit"
-            disabled={!available || pending || !validInterval || !category || !!current}>{pending ? "Saving…" : "Save entry"}</button>}
+            disabled={!available || pending || !validInterval || !category || !!current}>{pending ? "Saving…" : recovering ? "Save for sync" : "Save entry"}</button>}
         <button type="button" disabled={pending} onClick={closeEditor}>{readOnly || uncertain ? "Close" : "Cancel"}</button>
-        {entry && !readOnly && !confirm && !uncertain && <button ref={deleteAction} type="button" className="entry-delete"
+        {entry && !recovering && !readOnly && !confirm && !uncertain && <button ref={deleteAction} type="button" className="entry-delete"
           disabled={!available || pending || !!current} onClick={() => setConfirm(true)}>Delete entry</button>}
       </div>
     </form>

@@ -14,7 +14,7 @@ fn run_at(
     mutation: Option<Mutation>,
     clock: ClockReading,
 ) -> StoreResult<(Value, bool)> {
-    run(db, records, mutation, None, || Ok(clock))
+    run(db, records, mutation, None, None, || Ok(clock))
 }
 
 #[derive(Deserialize)]
@@ -258,7 +258,7 @@ fn paused_legacy_timer_resumes_when_wall_time_reaches_the_last_segment_end() {
     let schema_version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(schema_version, 3);
+    assert_eq!(schema_version, 4);
     let resume = || {
         Some(Mutation {
             key: Uuid::new_v4(),
@@ -557,7 +557,11 @@ fn entry_mutations_keep_timer_and_receipts_across_restart() {
         &mut db,
         &records,
         None,
-        Some(TimerDay { start_ms: 0, end_ms: 6_000 }),
+        Some(TimerDay {
+            start_ms: 0,
+            end_ms: 6_000,
+        }),
+        None,
         || Ok(clock(5_000, 5_000)),
     )
     .unwrap();
@@ -586,6 +590,7 @@ fn entry_mutations_keep_timer_and_receipts_across_restart() {
             start_ms: 0,
             end_ms: 6000,
         }),
+        None,
         || Ok(clock(5_000, 5_000)),
     )
     .unwrap();

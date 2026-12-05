@@ -11,7 +11,7 @@ type AuthStatus =
 
 export function DesktopAuth({ children, signedOut }: {
   signedOut?: (message: string) => ReactNode;
-  children: (controls: ReactNode, account: Account, offline: boolean) => ReactNode;
+  children: (controls: ReactNode, account: Account, offline: boolean, authStatus: "active" | "offline" | "expired") => ReactNode;
 }) {
   const [{ view, revokedSession }, setView] = useReducer(
     (current: { view?: AuthStatus; revokedSession: boolean }, next: AuthStatus) => ({
@@ -150,6 +150,7 @@ export function DesktopAuth({ children, signedOut }: {
       </div>,
       view.account,
       view.status !== "active",
+      view.status,
     );
   }
 

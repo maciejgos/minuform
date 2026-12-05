@@ -140,6 +140,59 @@ test("Mac journal replay, web readback, pagination and cursor recovery over HTTP
     const empty: SyncPage = await (await pull(fresh.cursor)).json();
     assert.deepEqual(empty.changes, []);
     assert.equal(empty.hasMore, false);
+
+    const raceAt = Date.now();
+    const macStart = { ...start, occurredAtMs: raceAt, sessionId: randomUUID(), key: randomUUID() };
+    const [mac, webResponse] = await Promise.all([
+      push(macStart),
+      fetch(`${base}/timer/start`, {
+        method: "POST",
+        headers: { cookie, origin: origin!, "idempotency-key": randomUUID(), "content-type": "application/json" },
+        body: JSON.stringify(selection),
+      }),
+    ]);
+    const web: TimerResult = await webResponse.json();
+    assert.equal(Number("active" in mac) + Number("active" in web), 1);
+    const winner = "active" in mac ? mac.active : "active" in web ? web.active : null;
+    const loser = "error" in mac ? mac : web;
+    assert.ok(winner?.journal.openSinceMs !== null && winner?.journal.openSinceMs !== undefined);
+    assert.ok("error" in loser && loser.error.code === "active_timer");
+    const open = winner.journal.openSinceMs;
+    const saveInterval = (startMs: number, endMs: number) => push({
+      key: randomUUID(), entryId: randomUUID(), occurredAtMs: Math.max(Date.now(), endMs),
+      command: { action: "add_entry", ...selection, startMs, endMs, billable: false },
+    });
+    const overlap = await saveInterval(open, open + 200);
+    assert.ok("error" in overlap && overlap.error.code === "overlap");
+    assert.ok("entry" in await saveInterval(now - 1, now), "an unrelated interval still syncs");
+    const winningEntry = await push({
+      key: randomUUID(), entryId: randomUUID(), occurredAtMs: open + 300,
+      command: { action: "stop", sessionId: winner.id, expectedVersion: winner.version },
+    });
+    assert.ok("entry" in winningEntry && winningEntry.entry);
+    const recovered = await saveInterval(open + 300, open + 400);
+    assert.ok("entry" in recovered && recovered.entry?.durationMs === 100);
+
+    const edited = await push({ key: randomUUID(), occurredAtMs: open + 400, command: {
+      action: "edit_entry", ...selection, description: "Server edit", entryId: winningEntry.entry.id,
+      expectedVersion: 1, startMs: open, endMs: open + 300, billable: false,
+    } });
+    assert.ok("entry" in edited && edited.entry?.version === 2);
+    const remove = (expectedVersion: number) => push({ key: randomUUID(), occurredAtMs: open + 400, command: {
+      action: "delete_entry", entryId: winningEntry.entry!.id, expectedVersion,
+    } });
+    const staleDelete = await remove(1);
+    assert.ok("error" in staleDelete && staleDelete.error.code === "stale_version");
+    assert.deepEqual(staleDelete.error.current, edited.entry);
+    const removed = await remove(2);
+    assert.ok("entry" in removed && removed.entry?.deleted);
+    const staleEdit = await push({ key: randomUUID(), occurredAtMs: open + 400, command: {
+      action: "edit_entry", ...selection, entryId: winningEntry.entry.id,
+      expectedVersion: 2, startMs: open, endMs: open + 300, billable: false,
+    } });
+    assert.ok("error" in staleEdit && staleEdit.error.code === "not_found");
+    assert.deepEqual(staleEdit.error.current, removed.entry);
+
   } finally {
     await db.delete(workspaces).where(inArray(workspaces.id, [workspace, otherWorkspace]));
     await db.delete(users).where(inArray(users.id, [owner, outsider]));

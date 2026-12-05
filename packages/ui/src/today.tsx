@@ -218,9 +218,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   local?: boolean;
   desktopDraftScope?: string;
   subscribe?: Subscribe;
-  compact?: {
-    openMain: () => void;
-  };
+  compact?: boolean;
 }) {
   // Existing workspaces default to UTC. The Mac refreshes its cached zone with the catalog.
   const timeZone = catalog.timeZone ?? "UTC";
@@ -399,7 +397,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   </button>;
 
   return <div className="today-layout" data-compact={compact ? "" : undefined}
-    onKeyDown={compact && (event => {
+    onKeyDown={compact ? event => {
       if (event.defaultPrevented || !event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || entrySelection) return;
       const action = event.key.toLowerCase() === "k" ? switchAction.current
         : event.key.toLowerCase() === "n" ? addAction.current : null;
@@ -408,7 +406,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
         action.focus();
         action.click();
       }
-    })}>
+    } : undefined}>
     <div>
       <section className="today-timer" aria-labelledby="tracking-state">
         <h2 className="today-eyebrow" id="tracking-state">
@@ -479,9 +477,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
             action: "stop", sessionId: active.id, expectedVersion: active.version, recoveryEndMs,
           })} />}
         {storageError && <p role="alert" className="today-feedback">Couldn’t update the timer draft on this Mac.</p>}
-        <p role="status" className="today-feedback">{pending ? "Saving…" : (retry ? "This timer action needs confirmation. Retry to check its result." : sessionChanged ? "" : timer.message) || (disconnected
-          ? local ? "Offline · Work stays on this Mac" : "Offline · Connect to control the timer"
-          : local && !compact ? "Work is saved on this Mac" : "")}</p>
+        <p role="status" className="today-feedback">{pending ? "Saving…" : (retry ? "This timer action needs confirmation. Retry to check its result." : sessionChanged ? "" : timer.message) || (disconnected && !local ? "Offline · Connect to control the timer" : "")}</p>
         {retry && !pending && <button ref={retryControl} type="button" disabled={pending || (!local && !online)}
           onClick={() => void send(retry.command, retry)}>Retry timer action</button>}
         {timer.readError && <div>
@@ -496,9 +492,6 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
           onClick={event => entryControls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>
           {entryRecovery.attempt ? "Resume pending entry save" : "Resume entry draft"}
         </button> : <TodayEntryAction buttonRef={addAction} label="Add time entry" />}
-        <button type="button" onClick={compact.openMain}>
-          <span className="today-row-symbol" aria-hidden="true">↗</span>Open Minuform
-        </button>
       </div>}
       {!compact && <section className="today-entries" aria-labelledby="today-entries">
         {entryRecovery && <div className="today-actions">
