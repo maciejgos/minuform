@@ -21,6 +21,18 @@ pub(super) struct Details {
     start_ms: i64,
     end_ms: i64,
     billable: bool,
+    #[serde(
+        default,
+        deserialize_with = "present_value",
+        skip_serializing_if = "Option::is_none"
+    )]
+    reprice: Option<Value>,
+}
+
+fn present_value<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(deserializer).map(Some)
 }
 
 fn revisions_at(records: &[Value], start_ms: i64) -> Vec<Value> {
@@ -186,6 +198,22 @@ pub(super) fn mutate(
                 selected["rate"] = entry["category"]["rate"].clone();
             }
             entry["category"] = selected;
+        }
+        if let (Some(_), Some(preview)) = (version, &details.reprice) {
+            let revisions = revisions_at(records, details.start_ms);
+            let Some(project) = revisions.iter().find(|record| {
+                record["kind"] == "project" && record["id"] == target.project_id.to_string()
+            }) else {
+                return error("validation", "The historical rate is unavailable.");
+            };
+            let rate = super::effective_rate(&revisions, project);
+            if &rate != preview {
+                return error(
+                    "validation",
+                    "The historical rate changed. Reopen the entry to review the rate.",
+                );
+            }
+            entry["category"]["rate"] = rate;
         }
         entry["category"]["billable"] = json!(details.billable);
         entry["category"]["description"] = json!(target.description);

@@ -1,7 +1,9 @@
 "use client";
 
 import type { CatalogRecord, CatalogSnapshot, EntryCommand, TimerEntry, TimerTransport } from "@minuform/contracts";
-import { catalogAt, resolveWorkCategory } from "@minuform/domain/catalog";
+import { catalogAt, resolveHistoricalRate, resolveWorkCategory, sameRate } from "@minuform/domain/catalog";
+import { allocateMinorUnits } from "@minuform/domain";
+import { formatMinorUnits } from "./billing";
 import { entrySegments } from "@minuform/domain/entry";
 import { entryLocalTime, entryTimeChoices } from "@minuform/domain/local-day";
 import {
@@ -142,6 +144,7 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   const [projectId, setProjectId] = useState(restored?.projectId ?? entry?.category.projectId ?? defaultProject?.id ?? "");
   const [taskId, setTaskId] = useState(restored?.taskId ?? entry?.category.taskId ?? "");
   const [description, setDescription] = useState(restored?.description ?? entry?.category.description ?? "");
+  const [repricePreview, setRepricePreview] = useState<{ projectId: string; startMs: number; rate: TimerEntry["category"]["rate"] }>();
   const [billable, setBillable] = useState<boolean | undefined>(restored ? restored.billable : entry?.category.billable);
   const [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState(selection.recovery?.attempt);
@@ -227,6 +230,18 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   const category = sameAssignment ? entry.category
     : resolveWorkCategory(revisions, startMs ?? -Infinity, projectId, taskId || null);
   const isBillable = billable ?? category?.billable ?? false;
+  const savedRate = entry ? entry.category.rate : category?.rate ?? null;
+  const historicalRate = entry && startMs !== undefined ? resolveHistoricalRate(revisions, startMs, projectId) : undefined;
+  const canReprice = isBillable && validInterval && category && historicalRate !== undefined && !sameRate(savedRate, historicalRate);
+  const repricing = !!(canReprice && repricePreview && repricePreview.projectId === projectId &&
+    repricePreview.startMs === startMs && sameRate(repricePreview.rate, historicalRate));
+  function describeRate(rate: TimerEntry["category"]["rate"]) {
+    if (!rate) return "Unrated";
+    const hourly = formatMinorUnits(BigInt(rate.hourlyMinor), rate.currency);
+    if (durationMs === undefined) return `${hourly}/h`;
+    const [amount] = allocateMinorUnits([durationMs], rate.hourlyMinor);
+    return `${hourly}/h · ${formatMinorUnits(amount, rate.currency)}`;
+  }
   const readOnly = !!entry?.finalized;
   const projectAtStart = historical.get(projectId);
   const taskAtStart = historical.get(taskId);
@@ -300,7 +315,8 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
     event.preventDefault();
     if (startMs === undefined || endMs === undefined || !validInterval || !category || pending || uncertain || current || readOnly) return;
     const details = { projectId, taskId: taskId || null, description, startMs, endMs, billable: isBillable };
-    const command: EntryCommand = entry ? { action: "edit_entry", entryId: entry.id, expectedVersion: entry.version, ...details }
+    const command: EntryCommand = entry ? { action: "edit_entry", entryId: entry.id, expectedVersion: entry.version, ...details,
+      ...(repricing && { reprice: historicalRate }) }
       : { action: "add_entry", ...details };
     void save({ command, key: crypto.randomUUID() });
   }
@@ -353,6 +369,13 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
       </fieldset>
       <p className="entry-duration">Duration <strong>{durationMs === undefined ? "—"
         : `${Math.floor(durationMs / 3_600_000)}h ${Math.floor(durationMs / 60_000) % 60}m${durationMs % 60_000 >= 1000 ? ` ${Math.floor(durationMs / 1000) % 60}s` : ""}`}</strong></p>
+      {isBillable && category && <p className="entry-duration">{entry ? "Saved rate" : "Rate"} <strong>{describeRate(savedRate)}</strong></p>}
+      {canReprice && !readOnly && !recovering && <label className="entry-billable">
+        <input type="checkbox" checked={repricing} disabled={draftDisabled || !!current}
+          onChange={event => setRepricePreview(event.target.checked && startMs !== undefined
+            ? { projectId, startMs, rate: historicalRate } : undefined)} />
+        Use historical rate for this start time · {describeRate(historicalRate)}
+      </label>}
       {recovering && <p className="today-muted">{entry
         ? "The draft stays on this Mac until the save syncs."
         : "Save the interval you want to keep. Time trimmed from this segment will be discarded after it syncs."}</p>}

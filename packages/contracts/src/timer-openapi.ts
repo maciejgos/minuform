@@ -92,7 +92,7 @@ const paths = {
   },
   "/workspaces/{workspaceId}/entries/{entryId}": {
     parameters: [...parameters, { name: "entryId", in: "path", required: true, schema: uuid }],
-    patch: entryMutation("editEntry", { allOf: [ref("EntryDetails"), ref("EntryExpectedVersion")] }),
+    patch: entryMutation("editEntry", { allOf: [ref("EntryDetails"), ref("EntryExpectedVersion"), object({ reprice: ref("OptionalHourlyRate") }, [])] }),
     delete: entryMutation("deleteEntry", ref("EntryExpectedVersion")),
   },
   [base]: {

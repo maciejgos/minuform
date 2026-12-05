@@ -254,6 +254,7 @@
 .today-summary dl > div:first-child { padding-block-start: 0.15rem; }
 .today-summary dl > div + div { border-block-start: 1px solid var(--rule); }
 .today-summary dd { margin: 0; font-size: clamp(1.35rem, 4vw, 3.25rem); letter-spacing: -0.04em; font-weight: 640; overflow-wrap: anywhere; }
+.today-summary dd.today-unrated { font-size: 0.875rem; font-weight: 400; letter-spacing: normal; }
 .today-summary dd.today-unavailable { color: var(--muted); font-weight: 400; }
 .today-visually-hidden {
   position: absolute;

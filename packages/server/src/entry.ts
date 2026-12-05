@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { and, eq, ne, sql, type SQL } from "drizzle-orm";
 import type { EntryCommand, TimerEntry, TimerSession } from "@minuform/contracts";
-import { resolveWorkCategory } from "@minuform/domain/catalog";
+import { resolveHistoricalRate, resolveWorkCategory, sameRate } from "@minuform/domain/catalog";
 import { entrySegments, workOverlaps } from "@minuform/domain/entry";
 import { catalogHistory } from "./catalog.ts";
 import type { Database } from "./database.ts";
@@ -55,13 +55,22 @@ export async function mutateEntry(tx: Transaction, entryScope: SQL | undefined,
   const sameProject = prior?.category.projectId === projectId;
   const sameAssignment = sameProject && prior?.category.taskId === taskId;
   let category = prior?.category;
-  if (!sameAssignment || startMs !== prior?.segments[0]?.startMs) {
-    const categoryAtStart = await catalogHistory(tx, workspaceId);
+  const validateAssignment = !sameAssignment || startMs !== prior?.segments[0]?.startMs;
+  const reprice = command.action === "edit_entry" ? command.reprice : undefined;
+  const categoryAtStart = validateAssignment || reprice !== undefined ? await catalogHistory(tx, workspaceId) : [];
+  if (validateAssignment) {
     const selected = resolveWorkCategory(categoryAtStart, startMs, projectId, taskId);
     if (!selected) return fail("validation", "The project or task was unavailable at the start time. Choose a different project, task, or start time.");
     category = { ...selected, description, rate: prior ? prior.category.rate : selected.rate };
   }
   if (!category) return fail("validation", "Choose a project.");
+  if (reprice !== undefined) {
+    const rate = resolveHistoricalRate(categoryAtStart, startMs, projectId);
+    if (rate === undefined || !sameRate(rate, reprice)) {
+      return fail("validation", "The historical rate changed. Reopen the entry to review the rate.");
+    }
+    category = { ...category, rate };
+  }
   const id = prior?.id ?? entryId ?? randomUUID();
   const entry: TimerEntry = {
     ...prior, id, sessionId: prior?.sessionId ?? id, version: (prior?.version ?? 0) + 1,

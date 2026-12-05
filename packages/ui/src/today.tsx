@@ -6,6 +6,8 @@ import type {
 } from "@minuform/contracts";
 import { EntryEditor, useTodayEntryControls, useEntryRecovery } from "./entry-editor";
 import { useOnline } from "./connection";
+import { dailyLedger } from "@minuform/domain/ledger";
+import { formatMinorUnits } from "./billing";
 import { localDay, workForDay } from "@minuform/domain/local-day";
 import {
   useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type Ref,
@@ -279,6 +281,22 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   const rows = useMemo(() => day && data ? entryRows(data.entries, day) : [], [day, data]);
   const tracked = rows.reduce((total, row) => total + row.elapsed, 0);
   const billable = rows.reduce((total, row) => total + (row.entry.category.billable ? row.elapsed : 0), 0);
+  const { values, unratedMs } = useMemo(() => {
+    const values = new Map<string, bigint>();
+    let unratedMs = 0;
+    for (const { entry, elapsed } of rows) {
+      if (!entry.category.billable) continue;
+      const rate = entry.category.rate;
+      if (!rate) {
+        unratedMs += elapsed;
+        continue;
+      }
+      const amount = dailyLedger(entry.segments, timeZone, rate.hourlyMinor)
+        .find(slice => slice.date === day?.date)?.amountMinor ?? 0n;
+      values.set(rate.currency, (values.get(rate.currency) ?? 0n) + amount);
+    }
+    return { values: [...values].sort(([left], [right]) => left.localeCompare(right)), unratedMs };
+  }, [rows, day, timeZone]);
   const hasDay = day !== undefined && day.startMs === timer.loadedDay;
 
   useEffect(() => {
@@ -536,7 +554,10 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
       <dl>
         <div><dt>Tracked time</dt><dd>{hasDay ? duration(tracked) : "Unavailable"}</dd></div>
         <div><dt>Billable time</dt><dd>{hasDay ? duration(billable) : "Unavailable"}</dd></div>
-        <div><dt>Estimated billable value</dt><dd className="today-unavailable"><span aria-hidden="true">—</span><span className="today-visually-hidden">Unavailable</span></dd></div>
+        <div><dt>Estimated billable value</dt>{hasDay && values.length ? values.map(([currency, amount]) =>
+          <dd key={currency}>{formatMinorUnits(amount, currency)}</dd>)
+          : <dd className="today-unavailable">{hasDay ? <><span aria-hidden="true">—</span><span className="today-visually-hidden">No rated work</span></> : "Unavailable"}</dd>}
+          {hasDay && unratedMs > 0 && <dd className="today-muted today-unrated">{duration(unratedMs)} unrated</dd>}</div>
       </dl>
     </aside>}
   </div>;
