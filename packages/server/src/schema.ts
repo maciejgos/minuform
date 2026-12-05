@@ -1,6 +1,6 @@
-import { check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { bigint, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
-import type { CatalogFields, CatalogRecord, TimerEntry, TimerResult, TimerSession, WorkspaceMutationResult } from "@minuform/contracts";
+import type { CatalogFields, CatalogRecord, SyncChange, TimerEntry, TimerResult, TimerSession, WorkspaceMutationResult } from "@minuform/contracts";
 
 export const users = pgTable("users", {
   id: uuid().primaryKey(),
@@ -96,3 +96,14 @@ export const timerMutations = pgTable("timer_mutations", {
   fingerprint: text().notNull(),
   result: jsonb().$type<TimerResult>().notNull(),
 }, table => [primaryKey({ columns: [table.workspaceId, table.key] })]);
+
+export const syncHeads = pgTable("sync_heads", {
+  workspaceId: uuid("workspace_id").primaryKey().references(() => workspaces.id, { onDelete: "cascade" }),
+  revision: bigint({ mode: "bigint" }).notNull(),
+});
+
+export const syncChanges = pgTable("sync_changes", {
+  workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
+  revision: bigint({ mode: "bigint" }).notNull(),
+  change: jsonb().$type<SyncChange>().notNull(),
+}, table => [primaryKey({ columns: [table.workspaceId, table.revision] })]);

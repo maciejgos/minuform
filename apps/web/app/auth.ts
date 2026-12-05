@@ -1,3 +1,5 @@
+import { syncService } from "@minuform/server/sync";
+
 import { timerService } from "@minuform/server/timer";
 import { catalogService } from "@minuform/server/catalog";
 
@@ -84,4 +86,8 @@ export async function requireOnboardedWebAccount() {
 
 export function getTimerService() {
   return timerService(getDatabase());
+}
+
+export function getSyncService() {
+  return syncService(getDatabase());
 }

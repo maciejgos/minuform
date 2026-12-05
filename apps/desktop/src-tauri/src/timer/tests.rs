@@ -258,7 +258,7 @@ fn paused_legacy_timer_resumes_when_wall_time_reaches_the_last_segment_end() {
     let schema_version: u32 = db
         .pragma_query_value(None, "user_version", |row| row.get(0))
         .unwrap();
-    assert_eq!(schema_version, 2);
+    assert_eq!(schema_version, 3);
     let resume = || {
         Some(Mutation {
             key: Uuid::new_v4(),

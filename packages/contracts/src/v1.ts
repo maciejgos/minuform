@@ -38,3 +38,5 @@ export type DesktopRefreshResult =
 export type * from "./catalog.ts";
 
 export type * from "./timer.ts";
+
+export type { SyncMutation, SyncChange, SyncSnapshot, SyncPage, SyncPushResult } from "./sync.ts";
