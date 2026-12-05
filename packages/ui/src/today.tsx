@@ -7,7 +7,7 @@ import type {
 import { EntryEditor, useTodayEntryControls, type EntryRecovery } from "./entry-editor";
 import { localDay, workForDay } from "@minuform/domain/local-day";
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type Ref,
 } from "react";
 
 type Project = Extract<CatalogRecord, { kind: "project" }>;
@@ -88,11 +88,7 @@ function duration(ms: number) {
   return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
 }
 
-function Elapsed({ elapsedMs, sampledAt, running }: {
-  elapsedMs: number;
-  sampledAt: number;
-  running: boolean;
-}) {
+export function useElapsedTime(elapsedMs: number, sampledAt: number, running: boolean) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     if (!running) return;
@@ -103,9 +99,19 @@ function Elapsed({ elapsedMs, sampledAt, running }: {
   const hours = Math.floor(total / 3600);
   const minutes = Math.floor(total / 60) % 60;
   const seconds = total % 60;
+  const display = [hours, minutes, seconds].map(value => String(value).padStart(2, "0")).join(":");
+  return { total, hours, minutes, seconds, display };
+}
+
+function Elapsed({ elapsedMs, sampledAt, running }: {
+  elapsedMs: number;
+  sampledAt: number;
+  running: boolean;
+}) {
+  const { total, hours, minutes, seconds, display } = useElapsedTime(elapsedMs, sampledAt, running);
   return <time className="today-elapsed" dateTime={`PT${total}S`}
     aria-label={`${hours} hours, ${minutes} minutes, ${seconds} seconds`}>
-    {[hours, minutes, seconds].map(value => String(value).padStart(2, "0")).join(":")}
+    {display}
   </time>;
 }
 
@@ -204,13 +210,16 @@ function useTimer(transport: TimerTransport, startMs: number | undefined, endMs:
   return { data, sampledAt, message, readError, pending, execute, refresh, loadedDay, acceptEntry };
 }
 
-export function Today({ workspaceId, catalog, transport, offline = false, local = false, subscribe }: {
+export function Today({ workspaceId, catalog, transport, offline = false, local = false, subscribe, compact }: {
   workspaceId: string;
   catalog: CatalogSnapshot;
   transport: TimerTransport;
   offline?: boolean;
   local?: boolean;
   subscribe?: Subscribe;
+  compact?: {
+    openMain: () => void;
+  };
 }) {
   // Existing workspaces default to UTC. The Mac refreshes its cached zone with the catalog.
   const timeZone = catalog.timeZone ?? "UTC";
@@ -279,6 +288,9 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   const sessionChanged = !!editor && !!data &&
     (editor.mode === "switch" ? active?.id !== editor.sessionId : !!active);
   const choices = mode === "switch" ? projects.filter(project => project.id !== active?.category.projectId) : projects;
+  const recentRank = new Map((compact ? data?.recentProjectIds ?? [] : []).map((id, rank) => [id, rank]));
+  const sortedChoices = compact ? [...choices].sort((a, b) =>
+    (recentRank.get(a.id) ?? Infinity) - (recentRank.get(b.id) ?? Infinity)) : choices;
   const selectedProject = choices.find(project => project.id === draft?.projectId);
   const tasks = catalog.records.filter((record): record is Extract<CatalogRecord, { kind: "task" }> => record.kind === "task" && !record.archived
     && record.projectId === selectedProject?.id);
@@ -380,7 +392,40 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   }
 
   const recovery = data?.recovery;
-  return <div className="today-layout">
+  const switchAction = useRef<HTMLButtonElement>(null);
+  const addAction = useRef<HTMLButtonElement>(null);
+  const canSwitch = projects.some(project => project.id !== active?.category.projectId);
+  const primaryAction = <button ref={primary} type="button" className="today-primary"
+    disabled={!available || !!recovery || (!active && !!mode)}
+    onClick={() => active ? transition(!compact && paused ? "resume" : "stop") : start()}>
+    {(active || defaultProject) && <span className={active && (compact || !paused) ? "today-stop-mark" : "today-start-mark"} aria-hidden="true" />}
+    {active ? !compact && paused ? "Resume" : "Stop" : defaultProject ? "Start" : "Choose project"}
+  </button>;
+  const secondaryAction = active && !recovery && <button type="button" disabled={!available}
+    onClick={() => transition(paused ? compact ? "resume" : "stop" : "pause")}>
+    {compact && <span className={paused ? "today-start-mark" : "today-pause-mark"} aria-hidden="true" />}
+    {paused ? compact ? "Resume" : "Stop" : "Pause"}
+  </button>;
+  const projectAction = (active ? canSwitch : !!defaultProject) && <button type="button"
+    ref={switchAction} disabled={!available || !!mode || !!recovery}
+    aria-expanded={!!mode} aria-keyshortcuts={compact ? "Meta+K" : undefined}
+    onClick={event => openSelection(active ? "switch" : "start", event.currentTarget)}>
+    {compact && <span className="today-row-symbol" aria-hidden="true">⇄</span>}
+    {active ? "Switch project" : compact ? "Choose project" : "Project and details"}
+    {compact && <kbd aria-hidden="true">⌘K</kbd>}
+  </button>;
+
+  return <div className="today-layout" data-compact={compact ? "" : undefined}
+    onKeyDown={compact && (event => {
+      if (event.defaultPrevented || !event.metaKey || event.altKey || event.ctrlKey || event.shiftKey || entrySelection) return;
+      const action = event.key.toLowerCase() === "k" ? switchAction.current
+        : event.key.toLowerCase() === "n" ? addAction.current : null;
+      if (action && !action.disabled) {
+        event.preventDefault();
+        action.focus();
+        action.click();
+      }
+    })}>
     <div>
       <section className="today-timer" aria-labelledby="tracking-state">
         <h2 className="today-eyebrow" id="tracking-state">
@@ -390,27 +435,17 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
         </h2>
         <div className="today-timer-line">
           <Elapsed elapsedMs={data?.elapsedMs ?? 0} sampledAt={timer.sampledAt} running={running} />
-          <button ref={primary} type="button" className="today-primary" disabled={!available || !!recovery || (!active && !!mode)}
-            onClick={() => active ? transition(paused ? "resume" : "stop") : start()}>
-            {(active || defaultProject) && <span className={active && !paused ? "today-stop-mark" : "today-start-mark"} aria-hidden="true" />}
-            {active ? paused ? "Resume" : "Stop" : defaultProject ? "Start" : "Choose project"}
-          </button>
+          {!compact && primaryAction}
         </div>
         {active ? <>
           <p className="today-context">{context(active.category.projectId, active.category.clientId, active.category.taskId)}</p>
           {active.category.description && <p className="today-muted">{active.category.description}</p>}
         </> : defaultProject && <p className="today-context">{context(defaultProject.id, defaultProject.clientId, null)}</p>}
-        <div className="today-actions">
-          {active && !recovery && <>
-            <button type="button" disabled={!available} onClick={() => transition(paused ? "stop" : "pause")}>
-              {paused ? "Stop" : "Pause"}
-            </button>
-            {projects.some(project => project.id !== active.category.projectId) &&
-              <button type="button" disabled={!available || !!mode} onClick={event => openSelection("switch", event.currentTarget)}>Switch project</button>}
-          </>}
-          {!active && defaultProject && !mode && <button type="button" disabled={!available}
-            onClick={event => openSelection("start", event.currentTarget)}>Project and details</button>}
-        </div>
+        {compact ? <div className="today-compact-controls">{primaryAction}{secondaryAction}</div>
+          : <div className="today-actions">
+            {secondaryAction}
+            {active ? !recovery && projectAction : defaultProject && !mode && projectAction}
+          </div>}
         {mode && draft && <form className="today-form" onSubmit={submitSelection}>
           <fieldset disabled={!available}>
             <legend>{mode === "switch" ? "Next session" : "Session details"}</legend>
@@ -419,7 +454,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
               <select aria-labelledby="today-project-label" ref={projectControl} required value={selectedProject?.id ?? ""}
                 onChange={event => updateDraft({ projectId: event.target.value, taskId: null })}>
                 <option value="">Choose a project</option>
-                {choices.map(project => <option key={project.id} value={project.id}>
+                {sortedChoices.map(project => <option key={project.id} value={project.id}>
                   {context(project.id, project.clientId, null)}
                 </option>)}
               </select>
@@ -462,7 +497,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
           })} />}
         <p role="status" className="today-feedback">{pending ? "Saving…" : (retry ? "This timer action needs confirmation. Retry to check its result." : sessionChanged ? "" : timer.message) || (disconnected
           ? local ? "Offline · Work stays on this Mac" : "Offline · Connect to control the timer"
-          : local ? "Work is saved on this Mac" : "")}</p>
+          : local && !compact ? "Work is saved on this Mac" : "")}</p>
         {retry && !pending && <button ref={retryControl} type="button" disabled={pending || (!local && !online)}
           onClick={() => void send(retry.command, retry)}>Retry timer action</button>}
         {timer.readError && <div>
@@ -471,7 +506,17 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
             onClick={() => void timer.refresh()}>Reload timer</button>
         </div>}
       </section>
-      <section className="today-entries" aria-labelledby="today-entries">
+      {compact && <div className="today-compact-rows">
+        {projectAction}
+        {entryRecovery ? <button id="today-resume-entry" type="button" aria-haspopup="dialog"
+          onClick={event => entryControls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>
+          Resume pending entry save
+        </button> : <TodayEntryAction buttonRef={addAction} label="Add time entry" />}
+        <button type="button" onClick={compact.openMain}>
+          <span className="today-row-symbol" aria-hidden="true">↗</span>Open Minuform
+        </button>
+      </div>}
+      {!compact && <section className="today-entries" aria-labelledby="today-entries">
         {entryRecovery && <div className="today-actions">
           <button id="today-resume-entry" type="button" aria-haspopup="dialog"
             onClick={event => entryControls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>
@@ -498,7 +543,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
             </li>;
           })}
         </ul> : <p className="today-muted today-empty">{hasDay ? "No entries today." : "Entries are unavailable for this day."}</p>}
-      </section>
+      </section>}
     </div>
     <p className="today-visually-hidden" role="status">{entryFeedback}</p>
     {entrySelection && <EntryEditor catalog={catalog} timeZone={entrySelection.recovery?.timeZone ?? timeZone} selection={entrySelection}
@@ -510,13 +555,13 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
         timer.acceptEntry(entry);
         closeEntry();
       }} />}
-    <aside className="today-summary" aria-label="Today summary">
+    {!compact && <aside className="today-summary" aria-label="Today summary">
       <dl>
         <div><dt>Tracked time</dt><dd>{hasDay ? duration(tracked) : "Unavailable"}</dd></div>
         <div><dt>Billable time</dt><dd>{hasDay ? duration(billable) : "Unavailable"}</dd></div>
         <div><dt>Estimated billable value</dt><dd className="today-unavailable"><span aria-hidden="true">—</span><span className="today-visually-hidden">Unavailable</span></dd></div>
       </dl>
-    </aside>
+    </aside>}
   </div>;
 }
 
@@ -555,11 +600,11 @@ export function TodayDate({ timeZone = "UTC" }: { timeZone?: string }) {
   }).format(day.startMs)}</p>;
 }
 
-export function TodayEntryAction() {
+export function TodayEntryAction({ buttonRef, label = "Add entry" }: { buttonRef?: Ref<HTMLButtonElement>; label?: string }) {
   const controls = useTodayEntryControls();
-  return <button id="today-add-entry" className="today-add" type="button" aria-haspopup="dialog" disabled={!controls || controls.disabled}
+  return <button ref={buttonRef} id="today-add-entry" className="today-add" type="button" aria-haspopup="dialog" aria-keyshortcuts={buttonRef ? "Meta+N" : undefined} disabled={!controls || controls.disabled}
     onClick={event => controls?.select({ trigger: event.currentTarget })}>
-    <span className="today-plus-mark" aria-hidden="true" /> Add entry
+    <span className="today-plus-mark" aria-hidden="true" /> {label}{buttonRef && <kbd aria-hidden="true">⌘N</kbd>}
   </button>;
 }
 

@@ -1,8 +1,18 @@
 mod auth;
 mod catalog;
+mod menu_bar;
 mod timer;
 
-use tauri::Manager;
+use tauri::{AppHandle, Manager};
+
+fn show_main(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(main) = app.get_webview_window("main") {
+        main.unminimize()?;
+        main.show()?;
+        main.set_focus()?;
+    }
+    Ok(())
+}
 
 fn main() {
     tauri::Builder::default()
@@ -12,6 +22,7 @@ fn main() {
         .setup(|app| {
             app.manage(timer::TimerStorage::new(app.path().app_data_dir()?));
             auth::listen(app.handle());
+            menu_bar::setup(app)?;
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -20,8 +31,19 @@ fn main() {
             auth::auth_status,
             auth::auth_sign_out,
             catalog::catalog_request,
-            timer::timer_request
+            timer::timer_request,
+            menu_bar::menu_bar_action,
+            menu_bar::menu_bar_title
         ])
-        .run(tauri::generate_context!())
-        .expect("could not run Minuform");
+        .build(tauri::generate_context!())
+        .expect("could not build Minuform")
+        .run(|app, event| {
+            if let tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } = event
+            {
+                let _ = show_main(app);
+            }
+        });
 }

@@ -1,0 +1,109 @@
+.menu-bar {
+  min-block-size: 100dvh;
+  padding: 1.15rem 1.3rem 0.6rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.menu-bar > header {
+  position: relative;
+  display: flex;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: center;
+  margin-block-end: 1.3rem;
+}
+.menu-bar .shell-brand { margin: 0; font-size: 1.25rem; }
+.menu-bar summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.35rem;
+  color: var(--muted);
+}
+.menu-bar summary::-webkit-details-marker { display: none; }
+.menu-bar details label {
+  position: absolute;
+  z-index: 1;
+  inset-inline-end: 0;
+  inset-block-start: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 0.45rem;
+  inline-size: max-content;
+  max-inline-size: 100%;
+  overflow-wrap: anywhere;
+  padding: 0.65rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.55rem;
+  background: var(--canvas);
+  box-shadow: 0 0.2rem 0.6rem #0002;
+}
+.menu-bar :is(button, summary, input):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.menu-bar .today-layout { display: block; }
+.menu-bar .today-eyebrow { margin-block-end: 0.4rem; }
+.menu-bar .today-elapsed { font-size: min(17cqi, 3.25rem); }
+.menu-bar .today-context { font-size: 1.08rem; margin-block-start: 0.65rem; }
+.menu-bar .today-timer p.today-muted,
+.menu-bar .today-feedback { font-size: 0.875rem; }
+
+.today-compact-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  margin-block-start: 1.1rem;
+}
+.today-compact-controls button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.45rem;
+  flex: 1 1 40%;
+  min-block-size: 2.6rem;
+}
+.today-compact-controls button:not(.today-primary) {
+  background: var(--today-inset);
+  border-color: transparent;
+  font-weight: 600;
+}
+.today-compact-rows { margin-block-start: 0.95rem; }
+.today-compact-rows button,
+.menu-bar-empty button {
+  display: block;
+  inline-size: 100%;
+  min-block-size: 2.4rem;
+  padding: 0.5rem 0.25rem;
+  border: 0;
+  border-block-start: 1px solid var(--rule);
+  border-radius: 0;
+  color: inherit;
+  background: transparent;
+  text-align: start;
+  font: inherit;
+}
+.menu-bar-empty button { cursor: pointer; }
+.menu-bar .entry-panel { padding: 1rem 1.3rem; }
+.today-compact-rows button {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.today-row-symbol,
+.today-compact-rows .today-plus-mark {
+  flex: 0 0 1.15rem;
+  margin: 0;
+  text-align: center;
+}
+.today-compact-rows kbd {
+  margin-inline-start: auto;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+}
+.today-pause-mark {
+  inline-size: 0.62em;
+  block-size: 0.75em;
+  border-inline: 0.19em solid currentColor;
+  border-radius: 0.08em;
+}

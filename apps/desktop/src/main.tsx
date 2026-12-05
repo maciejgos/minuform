@@ -3,11 +3,10 @@ import "@minuform/ui/shell.css";
 import { FirstProjectGate } from "@minuform/ui/onboarding";
 import { Today, TodayDate, TodayEntryAction, TodayEntryControls } from "@minuform/ui/today";
 import "@minuform/ui/today.css";
-import type { TimerTransport } from "@minuform/contracts";
-import { invoke } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
-import { StrictMode, useCallback, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from "react";
+import { StrictMode, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { MenuBar } from "./menu-bar";
+import { useDesktopTimer } from "./timer";
 import { DesktopAuth } from "./auth";
 import { DesktopProjects, useDesktopCatalog } from "./projects";
 
@@ -27,21 +26,7 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
   offline: boolean;
 }) {
   const transport = useDesktopCatalog(workspaceId);
-  const timer = useMemo<TimerTransport>(() => ({
-    read: day => invoke("timer_request", { workspaceId, day }),
-    execute: (command, key) => invoke("timer_request", { workspaceId, mutation: { command, key } }),
-  }), [workspaceId]);
-  const subscribe = useCallback((refresh: () => void) => {
-    let disposed = false;
-    const subscription = listen<string>("timer-changed", ({ payload }) => {
-      if (!disposed && payload === workspaceId) refresh();
-    });
-    void subscription.catch(() => undefined);
-    return () => {
-      disposed = true;
-      void subscription.then(remove => remove(), () => undefined);
-    };
-  }, [workspaceId]);
+  const timer = useDesktopTimer(workspaceId);
   const destination = useSyncExternalStore(subscribeToNavigation, getDestination);
   const heading = useRef<HTMLHeadingElement>(null);
   const previousDestination = useRef(destination);
@@ -70,7 +55,7 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
         }
       }}>
       {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
-        : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} transport={timer} local offline={offline} subscribe={subscribe} /> : undefined}
+        : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} {...timer} local offline={offline} /> : undefined}
     </AppShell></TodayEntryControls>}
   </FirstProjectGate>;
 }
@@ -90,6 +75,6 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
-    <DesktopApp />
+    {new URLSearchParams(location.search).has("menu-bar") ? <MenuBar /> : <DesktopApp />}
   </StrictMode>,
 );

@@ -9,7 +9,7 @@ type Project = Extract<CatalogRecord, { kind: "project" }>;
 type Client = Extract<CatalogRecord, { kind: "client" }>;
 type SetupCatalog = CatalogSnapshot | { message: string };
 
-export function FirstProjectGate({ transport, children, accountControls, onComplete, offline, initialCatalog, today = true }: {
+export function FirstProjectGate({ transport, children, accountControls, onComplete, offline, initialCatalog, today = true, alternateSetup }: {
   transport: CatalogTransport;
   children: (catalog: CatalogSnapshot) => ReactNode;
   accountControls?: ReactNode;
@@ -17,6 +17,7 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
   offline?: boolean;
   initialCatalog?: SetupCatalog;
   today?: boolean;
+  alternateSetup?: ReactNode;
 }) {
   const [loaded, setLoaded] = useState<SetupCatalog>();
   const [attempt, setAttempt] = useState(0);
@@ -49,8 +50,8 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
 
     // The setup draft stays mounted across connectivity changes. Its save
     // checks for a competing project against the server catalog.
-    if (!settingUp && (!hasInitialCatalog || attempt > 0) && (today || !onboarded)) void load();
-    if (onboarded && today) {
+    if ((!settingUp || alternateSetup) && (!hasInitialCatalog || attempt > 0) && (today || !onboarded)) void load();
+    if ((onboarded || alternateSetup) && today) {
       window.addEventListener("focus", load);
       window.addEventListener("online", load);
     }
@@ -59,10 +60,11 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
       window.removeEventListener("focus", load);
       window.removeEventListener("online", load);
     };
-  }, [transport, attempt, today, offline, hasInitialCatalog, onboarded, settingUp]);
+  }, [transport, attempt, today, offline, hasInitialCatalog, onboarded, settingUp, alternateSetup]);
 
   if (result && "records" in result && (onboarded || result.offline)) return children(result);
   if (offline && (!result || "message" in result)) return children({ records: [], offline: true });
+  if (alternateSetup) return result ? alternateSetup : <p role="status">Loading your workspace…</p>;
   if (!result || "message" in result || result.offline) {
     return <SetupFrame title="First project" accountControls={accountControls}>
       {!result ? <p role="status">Loading your workspace…</p> : <>

@@ -1,6 +1,6 @@
 {
   "identifier": "main",
-  "description": "Allow the main window to subscribe to native sign-in changes",
-  "windows": ["main"],
+  "description": "Allow desktop windows to subscribe to native sign-in changes",
+  "windows": ["main", "menu-bar"],
   "permissions": ["core:event:allow-listen", "core:event:allow-unlisten"]
 }
