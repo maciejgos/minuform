@@ -22,8 +22,9 @@ function getDestination(): Destination {
   return route === "history" || route === "reports" || route === "projects" ? route : "today";
 }
 
-function DesktopWorkspace({ workspaceId, controls, offline }: {
+function DesktopWorkspace({ workspaceId, desktopDraftScope, controls, offline }: {
   workspaceId: string;
+  desktopDraftScope: string;
   controls: ReactNode;
   offline: boolean;
 }) {
@@ -58,16 +59,16 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
         }
       }}>
       {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
-        : destination === "history" ? <History workspaceId={workspaceId} catalog={catalog} {...timer} offline={offline} />
-        : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} {...timer} local offline={offline} /> : undefined}
+        : destination === "history" ? <History workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} offline={offline} />
+        : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} local offline={offline} /> : undefined}
     </AppShell></TodayEntryControls>}
   </FirstProjectGate>;
 }
 
 function DesktopApp() {
   return <DesktopAuth>
-    {(controls, account, offline) => <DesktopWorkspace key={account.workspaceId}
-      workspaceId={account.workspaceId} controls={controls} offline={offline} />}
+    {(controls, account, offline) => <DesktopWorkspace key={`${account.userId}:${account.workspaceId}`}
+      workspaceId={account.workspaceId} desktopDraftScope={`${account.userId}:${account.workspaceId}:main`} controls={controls} offline={offline} />}
   </DesktopAuth>;
 }
 

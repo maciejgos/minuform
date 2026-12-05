@@ -17,34 +17,42 @@ type Attempt = { command: TimerCommand; key: string };
 type Editor = { mode: "start" | "switch"; sessionId?: string; draft: TimerSelection };
 type Interaction = { editor?: Editor; attempt?: Attempt };
 
-function useInteraction(workspaceId: string) {
-  const key = `minuform.today.v1.${workspaceId}`;
+function useInteraction(workspaceId: string, desktopDraftScope?: string) {
+  const key = desktopDraftScope ? `minuform.timer-draft.v1.${desktopDraftScope}` : `minuform.today.v1.${workspaceId}`;
+  const [storageError, setStorageError] = useState(false);
   const current = useRef<Interaction>({});
   const [interaction, setInteraction] = useState<Interaction>();
   useEffect(() => {
     try {
-      const stored = sessionStorage.getItem(key);
+      const storage = desktopDraftScope ? localStorage : sessionStorage;
+      const stored = storage.getItem(key);
       const restored = stored ? JSON.parse(stored) as Interaction | null : null;
       current.current = restored && typeof restored === "object" ? restored : {};
     } catch {
       current.current = {};
     }
     setInteraction(current.current);
-  }, [key]);
+  }, [desktopDraftScope, key]);
 
-  function update(patch: Partial<Interaction>) {
+  function update(patch: Partial<Interaction>, submitting = false) {
     const next = { ...current.current, ...patch };
+    try {
+      const storage = desktopDraftScope ? localStorage : sessionStorage;
+      if (next.editor || next.attempt) storage.setItem(key, JSON.stringify(next));
+      else storage.removeItem(key);
+      setStorageError(false);
+    } catch {
+      if (desktopDraftScope) {
+        setStorageError(true);
+        if (submitting) return false;
+      }
+    }
     current.current = next;
     setInteraction(next);
-    try {
-      if (next.editor || next.attempt) sessionStorage.setItem(key, JSON.stringify(next));
-      else sessionStorage.removeItem(key);
-    } catch {
-      // The current view still supports retry if session storage is disabled.
-    }
+    return true;
   }
 
-  return { interaction, update };
+  return { interaction, update, storageError };
 }
 
 type Subscribe = (refresh: () => void) => () => void;
@@ -202,12 +210,13 @@ function useTimer(transport: TimerTransport, startMs: number | undefined, endMs:
   return { data, sampledAt, message, readError, pending, execute, refresh, loadedDay, acceptEntry };
 }
 
-export function Today({ workspaceId, catalog, transport, offline = false, local = false, subscribe, compact }: {
+export function Today({ workspaceId, catalog, transport, offline = false, local = false, subscribe, compact, desktopDraftScope }: {
   workspaceId: string;
   catalog: CatalogSnapshot;
   transport: TimerTransport;
   offline?: boolean;
   local?: boolean;
+  desktopDraftScope?: string;
   subscribe?: Subscribe;
   compact?: {
     openMain: () => void;
@@ -218,17 +227,18 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   const day = useTodayDate(timeZone);
   const online = useOnline();
   const disconnected = offline || !online || !!catalog.offline;
+  const canWriteEntries = local || !disconnected;
   const timer = useTimer(transport, day?.startMs, day?.endMs, local || online, subscribe);
   const { data, pending } = timer;
   const entryControls = useTodayEntryControls();
   const disableEntryAction = entryControls?.setDisabled;
-  const { entryRecovery, updateEntryRecovery } = useEntryRecovery(workspaceId);
+  const { entryRecovery, updateEntryRecovery } = useEntryRecovery(workspaceId, desktopDraftScope);
   useEffect(() => {
-    disableEntryAction?.(!data || disconnected || entryRecovery !== null);
-  }, [data, disconnected, disableEntryAction, entryRecovery]);
+    disableEntryAction?.(!data || !canWriteEntries || entryRecovery !== null);
+  }, [data, canWriteEntries, disableEntryAction, entryRecovery]);
 
   const [entryFeedback, setEntryFeedback] = useState("");
-  const { interaction, update } = useInteraction(workspaceId);
+  const { interaction, update, storageError } = useInteraction(workspaceId, desktopDraftScope);
   const retry = interaction?.attempt;
   const editor = interaction?.editor;
   const mode = editor?.mode;
@@ -308,9 +318,8 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   }
 
   async function send(command: TimerCommand, attempt: Attempt = { command, key: crypto.randomUUID() }) {
-    if (sending.current) return;
+    if (sending.current || !update({ attempt }, true)) return;
     sending.current = true;
-    update({ attempt });
     try {
       const outcome = await timer.execute(attempt);
       // Leave the receipt key in storage if this view closed while delivery was in flight.
@@ -469,6 +478,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
           disabled={!available} onStop={recoveryEndMs => void send({
             action: "stop", sessionId: active.id, expectedVersion: active.version, recoveryEndMs,
           })} />}
+        {storageError && <p role="alert" className="today-feedback">Couldn’t update the timer draft on this Mac.</p>}
         <p role="status" className="today-feedback">{pending ? "Saving…" : (retry ? "This timer action needs confirmation. Retry to check its result." : sessionChanged ? "" : timer.message) || (disconnected
           ? local ? "Offline · Work stays on this Mac" : "Offline · Connect to control the timer"
           : local && !compact ? "Work is saved on this Mac" : "")}</p>
@@ -484,7 +494,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
         {projectAction}
         {entryRecovery ? <button id="today-resume-entry" type="button" aria-haspopup="dialog"
           onClick={event => entryControls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>
-          Resume pending entry save
+          {entryRecovery.attempt ? "Resume pending entry save" : "Resume entry draft"}
         </button> : <TodayEntryAction buttonRef={addAction} label="Add time entry" />}
         <button type="button" onClick={compact.openMain}>
           <span className="today-row-symbol" aria-hidden="true">↗</span>Open Minuform
@@ -494,7 +504,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
         {entryRecovery && <div className="today-actions">
           <button id="today-resume-entry" type="button" aria-haspopup="dialog"
             onClick={event => entryControls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>
-            Resume pending entry save
+            {entryRecovery.attempt ? "Resume pending entry save" : "Resume entry draft"}
           </button>
         </div>}
         <header><h2 id="today-entries">Your day</h2>
@@ -505,7 +515,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
             const name = context(entry.category.projectId, entry.category.clientId, entry.category.taskId);
             return <li key={entry.id}>
               <div className="today-entry-context">
-                <button className="today-entry-open" type="button" aria-haspopup="dialog" disabled={!entryControls || disconnected || entryRecovery !== null}
+                <button className="today-entry-open" type="button" aria-haspopup="dialog" disabled={!entryControls || !canWriteEntries || entryRecovery !== null}
                   onClick={event => entryControls?.select({ entry, trigger: event.currentTarget })}>
                   <strong>{entry.category.description || name}</strong>
                   {entry.category.description && <span className="today-muted">{name}</span>}
@@ -524,7 +534,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
       defaultProject={defaultProject} previousEnd={data?.entries.reduce((end, entry) =>
         Math.max(end, entry.segments.at(-1)?.endMs ?? 0), 0)}
       activeStart={active?.journal.openSinceMs ?? undefined}
-      transport={transport} available={!disconnected} onRecovery={updateEntryRecovery} onClose={closeEntry} onSaved={entry => {
+      transport={transport} available={canWriteEntries} persistDraft={!!desktopDraftScope} onRecovery={updateEntryRecovery} onClose={closeEntry} onSaved={entry => {
         setEntryFeedback(entry.deleted ? "Entry deleted." : "Entry saved.");
         timer.acceptEntry(entry);
         closeEntry();

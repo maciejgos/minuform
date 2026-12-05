@@ -110,8 +110,28 @@ fn sqlite_reopens_and_keeps_recovery_completion_and_outbox_atomic() {
     assert!(!changed);
     assert_eq!(failed["error"]["code"], "clock_recovery");
 
+    db.execute_batch(
+        "CREATE TEMP TRIGGER fail_outbox BEFORE INSERT ON timer_outbox
+         BEGIN SELECT RAISE(ABORT, 'simulated outbox write failure'); END;",
+    )
+    .unwrap();
     let mut corrected = stop;
     corrected["command"]["recoveryEndMs"] = json!(3_601_000);
+    let failed = run_at(
+        &mut db,
+        &records,
+        Some(serde_json::from_value(corrected.clone()).unwrap()),
+        clock(2_000, 3_610_020),
+    );
+    assert!(failed.is_err());
+    drop(db);
+    let mut db = database(&path).unwrap();
+    let (restored, _) = run_at(&mut db, &records, None, clock(2_000, 3_610_020)).unwrap();
+    assert_eq!(restored["active"]["id"], session_id);
+    for (table, count) in [("timer_entries", 0), ("timer_receipts", 1), ("timer_outbox", 1)] {
+        let sql = format!("SELECT count(*) FROM {table}");
+        assert_eq!(db.query_row(&sql, [], |row| row.get::<_, u32>(0)).unwrap(), count);
+    }
     let (completed, changed) = run_at(
         &mut db,
         &records,
@@ -336,9 +356,12 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
     let webview = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
         .build()
         .unwrap();
-    let request = |workspace: &str, mutation: Value, day: Value| {
+    let popover = tauri::WebviewWindowBuilder::new(&app, "menu-bar", Default::default())
+        .build()
+        .unwrap();
+    let request_from = |surface, workspace: &str, mutation: Value, day: Value| {
         get_ipc_response(
-            &webview,
+            surface,
             InvokeRequest {
                 cmd: "timer_request".into(),
                 callback: CallbackFn(0),
@@ -354,6 +377,7 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
         .map(|body| body.deserialize::<Value>().unwrap())
     };
 
+    let request = |workspace: &str, mutation, day| request_from(&webview, workspace, mutation, day);
     let invoke = |workspace: &str, mutation: Value| request(workspace, mutation, Value::Null);
     assert!(invoke(&Uuid::new_v4().to_string(), Value::Null).is_err());
     let workspace = &account.workspace_id;
@@ -369,7 +393,16 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
     let started = send(selection);
     let id = &started["active"]["id"];
     assert!(id.is_string(), "{started}");
-    let paused = send(json!({"action": "pause", "sessionId": id, "expectedVersion": 1}));
+    let paused = request_from(
+        &popover,
+        workspace,
+        json!({"key": Uuid::new_v4(), "command": {
+            "action": "pause", "sessionId": id, "expectedVersion": 1
+        }}),
+        Value::Null,
+    )
+    .unwrap();
+    assert_eq!(invoke(workspace, Value::Null).unwrap()["active"], paused["active"]);
     assert_eq!(paused["active"]["version"], 2);
     let resumed = send(json!({"action": "resume", "sessionId": id, "expectedVersion": 2}));
     assert_eq!(resumed["active"]["version"], 3);
@@ -505,7 +538,31 @@ fn entry_mutations_keep_timer_and_receipts_across_restart() {
     edit["expectedVersion"] = json!(1);
     edit["endMs"] = json!(1900);
     edit["projectId"] = json!(other_project);
-    let edited = invoke(&mut db, Uuid::new_v4(), edit.clone());
+    db.execute_batch(
+        "CREATE TEMP TRIGGER fail_outbox BEFORE INSERT ON timer_outbox
+         BEGIN SELECT RAISE(ABORT, 'simulated outbox write failure'); END;",
+    )
+    .unwrap();
+    let edit_key = Uuid::new_v4();
+    let failed = run_at(
+        &mut db,
+        &records,
+        Some(serde_json::from_value(json!({"key": edit_key, "command": edit})).unwrap()),
+        clock(5_000, 5_000),
+    );
+    assert!(failed.is_err());
+    drop(db);
+    let mut db = database(&path).unwrap();
+    let (restored, _) = run(
+        &mut db,
+        &records,
+        None,
+        Some(TimerDay { start_ms: 0, end_ms: 6_000 }),
+        || Ok(clock(5_000, 5_000)),
+    )
+    .unwrap();
+    assert_eq!(restored["entries"], json!([added["entry"]]));
+    let edited = invoke(&mut db, edit_key, edit.clone());
     assert_eq!(edited["entry"]["durationMs"], 900);
     assert_eq!(
         edited["entry"]["category"]["projectId"],

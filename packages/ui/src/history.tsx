@@ -62,11 +62,12 @@ function groupEntries(entries: TimerEntry[], catalog: CatalogSnapshot, month: st
   }));
 }
 
-export function History({ workspaceId, catalog, transport, offline = false, subscribe }: {
+export function History({ workspaceId, catalog, transport, offline = false, subscribe, desktopDraftScope }: {
   workspaceId: string;
   catalog: CatalogSnapshot;
   transport: TimerTransport;
   offline?: boolean;
+  desktopDraftScope?: string;
   subscribe?: (refresh: () => void) => () => void;
 }) {
   const timeZone = catalog.timeZone ?? "UTC";
@@ -121,8 +122,9 @@ export function History({ workspaceId, catalog, transport, offline = false, subs
   const controls = useTodayEntryControls();
   const setDisabled = controls?.setDisabled;
   const selection = controls?.selection;
-  const { entryRecovery, updateEntryRecovery } = useEntryRecovery(workspaceId);
-  const canEdit = !!data && !disconnected && entryRecovery === null;
+  const { entryRecovery, updateEntryRecovery } = useEntryRecovery(workspaceId, desktopDraftScope);
+  const canWriteEntries = !!desktopDraftScope || !disconnected;
+  const canEdit = !!data && canWriteEntries && entryRecovery === null;
   useEffect(() => { setDisabled?.(!canEdit); }, [canEdit, setDisabled]);
 
   const search = useRef<HTMLInputElement>(null);
@@ -194,10 +196,10 @@ export function History({ workspaceId, catalog, transport, offline = false, subs
     </div>
     {entryRecovery && <button className="today-add" type="button" aria-haspopup="dialog"
       onClick={event => controls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>
-      Resume pending entry save
+      {entryRecovery.attempt ? "Resume pending entry save" : "Resume entry draft"}
     </button>}
     {error && <p role="status">{error} <button type="button" onClick={() => void refresh()}>Retry</button></p>}
-    {disconnected && <p role="status">Changes are unavailable offline.</p>}
+    {disconnected && <p role="status">{canWriteEntries ? "Offline · Work stays on this Mac" : "Changes are unavailable offline."}</p>}
     <p className="today-visually-hidden" role="status">{feedback}</p>
     {!data && !error && <p className="history-empty" role="status">Loading entries…</p>}
     {data && !groups.length && <p className="history-empty" role="status">
@@ -228,7 +230,7 @@ export function History({ workspaceId, catalog, transport, offline = false, subs
     </section>)}
     {selection && <EntryEditor catalog={catalog} timeZone={selection.recovery?.timeZone ?? timeZone}
       selection={selection} defaultProject={defaultProject} activeStart={data?.active?.journal.openSinceMs ?? undefined}
-      available={!disconnected} transport={transport} onRecovery={updateEntryRecovery}
+      available={canWriteEntries} persistDraft={!!desktopDraftScope} transport={transport} onRecovery={updateEntryRecovery}
       onClose={close} onSaved={entry => {
         setFeedback(entry.deleted ? "Entry deleted." : "Entry saved.");
         setSnapshot(current => current && ({ ...current, data: {
