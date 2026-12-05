@@ -81,8 +81,8 @@ export function timerService(db: Database, clock = Date.now) {
     async readDay(userId: string, workspaceId: string, day: TimerDay): Promise<TimerDayResult> {
       const { startMs, endMs } = day;
       if (!Number.isSafeInteger(startMs) || !Number.isSafeInteger(endMs) || startMs < 0 ||
-        endMs <= startMs || endMs - startMs > 172_800_000) {
-        return failure("validation", "Invalid day range.");
+        endMs <= startMs || endMs - startMs > 33 * 86_400_000) {
+        return failure("validation", "Invalid entry range.");
       }
       return db.transaction(async tx => {
         const [row] = await tx.select({ session: activeTimers.session }).from(workspaces)

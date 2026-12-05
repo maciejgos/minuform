@@ -101,10 +101,10 @@ const paths = {
       operationId: "getTimer",
       parameters: ["startMs", "endMs"].map(name => ({
         name, in: "query", required: false, schema: milliseconds,
-        description: "Supply both bounds for a half-open local day interval up to 48 hours.",
+        description: "Supply both bounds for a half-open entry interval up to 33 days.",
       })),
       responses: {
-        200: { description: "Current timer state. A day range also returns overlapping completed entries and recent project IDs.",
+        200: { description: "Current timer state. An entry range also returns overlapping completed entries and recent project IDs.",
           content: content({ anyOf: [ref("TimerDayResult"), ref("TimerState")] }) },
         400: error, 401: error, 404: error,
       },

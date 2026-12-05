@@ -73,3 +73,14 @@ export function entryTimeChoices(value: string, timeZone: string) {
     return [];
   }
 }
+
+export function localMonthRange(month: string, timeZone: string) {
+  const date = Temporal.PlainYearMonth.from(month).toPlainDate({ day: 1 });
+  const start = date.toZonedDateTime(timeZone).epochMilliseconds;
+  const end = date.add({ months: 1 }).toZonedDateTime(timeZone).epochMilliseconds;
+  // Include all windows if a rollback crosses midnight at a month boundary.
+  const day = 86_400_000;
+  const windows = [...splitWorkByDate([{ startMs: start - day, endMs: end + day }], timeZone)]
+    .filter(window => window.date.slice(0, 7) === month);
+  return { startMs: Math.max(0, windows[0].startMs), endMs: windows.at(-1)!.endMs };
+}

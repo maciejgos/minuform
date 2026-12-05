@@ -405,6 +405,13 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
     .unwrap();
     assert_eq!(following["entries"], json!([]));
     assert_eq!(following["recentProjectIds"], json!([project]));
+    let month = request(
+        workspace,
+        Value::Null,
+        json!({"startMs": start - 1, "endMs": start + 31 * 86_400_000}),
+    )
+    .unwrap();
+    assert_eq!(month["entries"], read["entries"]);
 
     let record = json!({"id": project, "kind": "project", "version": 1,
         "effectiveAt": "1970-01-01T00:00:00.000Z", "archived": false, "billable": false});
@@ -418,8 +425,27 @@ fn tauri_ipc_scopes_commands_and_replays_completion() {
         "description": "Manual", "billable": true, "startMs": start - 60_000, "endMs": start}),
     );
     assert_eq!(added["entry"]["durationMs"], 60_000, "{added}");
+    let active = send(json!({
+        "action": "start", "projectId": project, "taskId": null, "description": "Current work"
+    }))["active"]
+        .clone();
+    assert!(active["id"].is_string());
+    let corrected = send(json!({
+        "action": "edit_entry", "entryId": added["entry"]["id"], "expectedVersion": 1,
+        "projectId": project, "taskId": null, "description": "Corrected older work",
+        "billable": true, "startMs": start - 60_000, "endMs": start
+    }));
+    assert_eq!(corrected["active"], active);
+    let history = request(
+        workspace,
+        Value::Null,
+        json!({"startMs": start - 31 * 86_400_000, "endMs": start + 60_000}),
+    )
+    .unwrap();
+    assert_eq!(history["active"], active);
+    assert!(history["entries"].as_array().unwrap().contains(&corrected["entry"]));
     let deleted = send(
-        json!({"action": "delete_entry", "entryId": added["entry"]["id"], "expectedVersion": 1}),
+        json!({"action": "delete_entry", "entryId": added["entry"]["id"], "expectedVersion": 2}),
     );
     assert_eq!(deleted["entry"]["deleted"], true, "{deleted}");
 

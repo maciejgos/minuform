@@ -3,6 +3,8 @@ import "@minuform/ui/shell.css";
 import { FirstProjectGate } from "@minuform/ui/onboarding";
 import { Today, TodayDate, TodayEntryAction, TodayEntryControls } from "@minuform/ui/today";
 import "@minuform/ui/today.css";
+import { History } from "@minuform/ui/history";
+import "@minuform/ui/history.css";
 import { StrictMode, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { MenuBar } from "./menu-bar";
@@ -39,6 +41,7 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
     }
   }, [destination]);
 
+  const hasEntryAction = destination === "today" || destination === "history";
   return <FirstProjectGate transport={transport} offline={offline} today={destination === "today"} accountControls={controls} onComplete={() => {
     focusToday.current = true;
     window.location.hash = "/today";
@@ -46,8 +49,8 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
     {catalog => <TodayEntryControls key={destination}><AppShell destination={destination}
       navigationMode="hash"
       headingDetail={destination === "today" && <TodayDate timeZone={catalog.timeZone} />}
-      headingAction={destination === "today" ? <TodayEntryAction /> : controls}
-      workspaceAction={destination === "today" ? controls : undefined} projectsLink headingRef={element => {
+      headingAction={hasEntryAction ? <TodayEntryAction /> : controls}
+      workspaceAction={hasEntryAction ? controls : undefined} projectsLink headingRef={element => {
         heading.current = element;
         if (element && focusToday.current) {
           focusToday.current = false;
@@ -55,6 +58,7 @@ function DesktopWorkspace({ workspaceId, controls, offline }: {
         }
       }}>
       {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
+        : destination === "history" ? <History workspaceId={workspaceId} catalog={catalog} {...timer} offline={offline} />
         : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} {...timer} local offline={offline} /> : undefined}
     </AppShell></TodayEntryControls>}
   </FirstProjectGate>;
