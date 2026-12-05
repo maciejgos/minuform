@@ -86,6 +86,29 @@ export type EntryRecovery = {
     billable?: boolean;
   };
 };
+export function useEntryRecovery(workspaceId: string) {
+  const recoveryKey = `minuform.entry-save.v1.${workspaceId}`;
+  const [entryRecovery, setEntryRecovery] = useState<EntryRecovery | null>();
+  useEffect(() => {
+    try {
+      const serialized = sessionStorage.getItem(recoveryKey);
+      setEntryRecovery(serialized ? JSON.parse(serialized) as EntryRecovery : null);
+    } catch {
+      setEntryRecovery(null);
+    }
+  }, [recoveryKey]);
+  function updateEntryRecovery(recovery: EntryRecovery | null) {
+    setEntryRecovery(recovery);
+    try {
+      if (recovery) sessionStorage.setItem(recoveryKey, JSON.stringify(recovery));
+      else sessionStorage.removeItem(recoveryKey);
+    } catch {
+      // The current view retains the attempt if session storage is unavailable.
+    }
+  }
+  return { entryRecovery, updateEntryRecovery };
+}
+
 type Project = Extract<CatalogRecord, { kind: "project" }>;
 type Task = Extract<CatalogRecord, { kind: "task" }>;
 

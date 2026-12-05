@@ -109,6 +109,10 @@ test("online slot, archive eligibility, atomic switching, recovery and replay", 
     const startsAtBoundary = await service.readDay(owner, workspace, { startMs: now, endMs: now + 1_000 });
     assert.ok(!("error" in startsAtBoundary));
     assert.deepEqual(startsAtBoundary.entries, [quickStop.entry]);
+    const month = await service.readDay(owner, workspace, { startMs: startedAt - 1, endMs: startedAt + 31 * 86_400_000 });
+    assert.ok(!("error" in month));
+    assert.deepEqual(month.entries.map(entry => entry.id).sort(),
+      [quickStop.entry!.id, switched.entry!.id, recovered.entry!.id].sort());
   } finally {
     await db.delete(workspaces).where(inArray(workspaces.ownerId, [owner, outsider]));
     await db.delete(users).where(inArray(users.id, [owner, outsider]));

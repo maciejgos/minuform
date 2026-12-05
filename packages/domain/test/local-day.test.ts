@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { localDay, workForDay } from "../src/local-day.ts";
+import { localDay, localMonthRange, workForDay } from "../src/local-day.ts";
 import { dailyLedger } from "../src/ledger.ts";
 
 const ms = Date.parse;
@@ -35,4 +35,10 @@ test("Today carries a saved zero-duration entry on its start date only", () => {
   const segments = [{ startMs: instant, endMs: instant }];
   assert.deepEqual(workForDay(segments, localDay(instant, "UTC")), segments);
   assert.deepEqual(workForDay(segments, localDay(instant - 1, "UTC")), []);
+});
+
+test("History reads both sides of a month boundary during a midnight rollback", () => {
+  const zone = "America/St_Johns";
+  assert.equal(localMonthRange("2009-10", zone).endMs, ms("2009-11-01T03:30:00Z"));
+  assert.equal(localMonthRange("2009-11", zone).startMs, ms("2009-11-01T02:30:00Z"));
 });

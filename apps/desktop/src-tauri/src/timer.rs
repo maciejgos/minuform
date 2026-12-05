@@ -707,9 +707,9 @@ pub async fn timer_request<R: Runtime>(
         mutation.is_some()
             || day.start_ms < 0
             || day.end_ms <= day.start_ms
-            || day.end_ms - day.start_ms > 172_800_000
+            || day.end_ms - day.start_ms > 33 * 86_400_000
     }) {
-        return Ok(failure("validation", "Invalid day range."));
+        return Ok(failure("validation", "Invalid entry range."));
     }
     let records = if mutation.as_ref().is_some_and(|mutation| {
         matches!(mutation.command, Command::Start(_) | Command::Switch { .. } | Command::AddEntry(_) | Command::EditEntry { .. })

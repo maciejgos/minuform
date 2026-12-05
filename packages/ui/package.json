@@ -10,7 +10,9 @@
     "./projects.css": "./src/projects.css",
     "./onboarding": "./src/onboarding.tsx",
     "./today": "./src/today.tsx",
-    "./today.css": "./src/today.css"
+    "./today.css": "./src/today.css",
+    "./history": "./src/history.tsx",
+    "./history.css": "./src/history.css"
   },
   "peerDependencies": {
     "react": "^19.0.0"

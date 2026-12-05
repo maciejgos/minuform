@@ -4,10 +4,11 @@ import type {
   CatalogRecord, CatalogSnapshot, TimerCommand, TimerDayResult, TimerEntry,
   TimerSelection, TimerTransport,
 } from "@minuform/contracts";
-import { EntryEditor, useTodayEntryControls, type EntryRecovery } from "./entry-editor";
+import { EntryEditor, useTodayEntryControls, useEntryRecovery } from "./entry-editor";
+import { useOnline } from "./connection";
 import { localDay, workForDay } from "@minuform/domain/local-day";
 import {
-  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type Ref,
+  useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type Ref,
 } from "react";
 
 type Project = Extract<CatalogRecord, { kind: "project" }>;
@@ -47,15 +48,6 @@ function useInteraction(workspaceId: string) {
 }
 
 type Subscribe = (refresh: () => void) => () => void;
-
-function subscribeToConnection(refresh: () => void) {
-  window.addEventListener("online", refresh);
-  window.addEventListener("offline", refresh);
-  return () => {
-    window.removeEventListener("online", refresh);
-    window.removeEventListener("offline", refresh);
-  };
-}
 
 function useTodayDate(timeZone: string) {
   const [now, setNow] = useState<number>();
@@ -224,35 +216,17 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   // Existing workspaces default to UTC. The Mac refreshes its cached zone with the catalog.
   const timeZone = catalog.timeZone ?? "UTC";
   const day = useTodayDate(timeZone);
-  const online = useSyncExternalStore(subscribeToConnection, () => navigator.onLine, () => true);
+  const online = useOnline();
   const disconnected = offline || !online || !!catalog.offline;
   const timer = useTimer(transport, day?.startMs, day?.endMs, local || online, subscribe);
   const { data, pending } = timer;
   const entryControls = useTodayEntryControls();
   const disableEntryAction = entryControls?.setDisabled;
-  const recoveryKey = `minuform.entry-save.v1.${workspaceId}`;
-  const [entryRecovery, setEntryRecovery] = useState<EntryRecovery | null>();
-  useEffect(() => {
-    try {
-      const serialized = sessionStorage.getItem(recoveryKey);
-      setEntryRecovery(serialized ? JSON.parse(serialized) as EntryRecovery : null);
-    } catch {
-      setEntryRecovery(null);
-    }
-  }, [recoveryKey]);
+  const { entryRecovery, updateEntryRecovery } = useEntryRecovery(workspaceId);
   useEffect(() => {
     disableEntryAction?.(!data || disconnected || entryRecovery !== null);
   }, [data, disconnected, disableEntryAction, entryRecovery]);
 
-  function updateEntryRecovery(recovery: EntryRecovery | null) {
-    setEntryRecovery(recovery);
-    try {
-      if (recovery) sessionStorage.setItem(recoveryKey, JSON.stringify(recovery));
-      else sessionStorage.removeItem(recoveryKey);
-    } catch {
-      // The current view retains the attempt if session storage is unavailable.
-    }
-  }
   const [entryFeedback, setEntryFeedback] = useState("");
   const { interaction, update } = useInteraction(workspaceId);
   const retry = interaction?.attempt;
