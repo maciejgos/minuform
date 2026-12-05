@@ -21,6 +21,10 @@ export function parseHourlyMinor(value: string, currency: string, separator = ".
 
 type Rate = { hourlyMinor: number; currency: string };
 
+export function sameRate(left: Rate | null, right: Rate | null) {
+  return left?.hourlyMinor === right?.hourlyMinor && left?.currency === right?.currency;
+}
+
 export function hourlyRateDecimal(rate: Rate) {
   const places = currencyPlaces(rate.currency) ?? 2;
   const digits = String(rate.hourlyMinor).padStart(places + 1, "0");
@@ -44,6 +48,17 @@ export function catalogAt<T extends Revision>(revisions: readonly T[], at = Infi
   return records;
 }
 
+function effectiveRate(records: ReadonlyMap<string, Revision>, project: Extract<Revision, { kind: "project" }>) {
+  const workspaceRate = [...records.values()].find(record => record.kind === "workspace_rate");
+  return project.rate ?? workspaceRate?.rate ?? null;
+}
+
+export function resolveHistoricalRate(revisions: readonly Revision[], startMs: number, projectId: string) {
+  const records = catalogAt(revisions, startMs);
+  const project = records.get(projectId);
+  return project?.kind === "project" ? effectiveRate(records, project) : undefined;
+}
+
 export function resolveWorkCategory(revisions: readonly Revision[], startMs: number, projectId: string, taskId: string | null) {
   const records = catalogAt(revisions, startMs);
   const project = records.get(projectId);
@@ -52,7 +67,6 @@ export function resolveWorkCategory(revisions: readonly Revision[], startMs: num
   if (client !== null && (client?.kind !== "client" || client.archived)) return undefined;
   const task = taskId === null ? null : records.get(taskId);
   if (task !== null && (task?.kind !== "task" || task.archived || task.projectId !== projectId)) return undefined;
-  const workspaceRate = [...records.values()].find(record => record.kind === "workspace_rate");
   return { projectId, taskId, clientId: project.clientId, billable: project.billable,
-    rate: project.rate ?? workspaceRate?.rate ?? null };
+    rate: effectiveRate(records, project) };
 }

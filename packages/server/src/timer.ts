@@ -3,7 +3,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { EntryCommand, SyncMutation, TimerCommand, TimerDay, TimerDayResult, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
 import { elapsedMs, timerBoundary, transitionTimer } from "@minuform/domain";
 import { resolveWorkCategory } from "@minuform/domain/catalog";
-import { catalogHistory } from "./catalog.ts";
+import { catalogHistory, parseRate } from "./catalog.ts";
 import { mutateEntry } from "./entry.ts";
 import type { Database } from "./database.ts";
 import { activeTimers, timerEntries, timerMutations, workspaces } from "./schema.ts";
@@ -28,7 +28,10 @@ function parseEntry(body: Record<string, unknown>): EntryCommand | undefined {
     typeof description !== "string" || description.length > 4000 ||
     typeof startMs !== "number" || typeof endMs !== "number" || typeof billable !== "boolean") return;
   const fields = { projectId: projectId.toLowerCase(), taskId: taskId?.toLowerCase() ?? null, description, startMs, endMs, billable };
-  return action === "add_entry" ? { action, ...fields } : version && { action, ...version, ...fields };
+  if (action === "add_entry") return { action, ...fields };
+  const reprice = parseRate(body.reprice);
+  if (body.reprice !== undefined && reprice === undefined) return;
+  return version && { action, ...version, ...fields, ...(reprice !== undefined && { reprice }) };
 }
 
 function parseCommand(value: unknown): TimerCommand | EntryCommand | undefined {

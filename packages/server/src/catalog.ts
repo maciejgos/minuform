@@ -11,7 +11,7 @@ function error(code: CatalogError["code"], message: string) {
   return { error: { code, message } };
 }
 
-function parseRate(value: unknown): HourlyRate | null | undefined {
+export function parseRate(value: unknown): HourlyRate | null | undefined {
   if (value === null) return null;
   if (typeof value !== "object" || !value || !("hourlyMinor" in value) || !("currency" in value)) return;
   const { hourlyMinor, currency } = value;

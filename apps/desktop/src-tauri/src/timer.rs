@@ -205,6 +205,17 @@ fn database(path: &Path) -> StoreResult<Connection> {
     Ok(db)
 }
 
+fn effective_rate(records: &[Value], project: &Value) -> Value {
+    if project["rate"].is_null() {
+        records
+            .iter()
+            .find(|record| record["kind"] == "workspace_rate")
+            .map_or(Value::Null, |record| record["rate"].clone())
+    } else {
+        project["rate"].clone()
+    }
+}
+
 fn category(records: &[Value], target: &Target) -> Option<Value> {
     let eligible = |record: &&Value| record["archived"] == false;
     let project_id = target.project_id.to_string();
@@ -229,14 +240,7 @@ fn category(records: &[Value], target: &Target) -> Option<Value> {
             return None;
         }
     }
-    let rate = if project["rate"].is_null() {
-        records
-            .iter()
-            .find(|record| record["kind"] == "workspace_rate")
-            .map_or(Value::Null, |record| record["rate"].clone())
-    } else {
-        project["rate"].clone()
-    };
+    let rate = effective_rate(records, project);
     Some(json!({
         "projectId": target.project_id, "taskId": target.task_id, "description": target.description,
         "clientId": client, "billable": project["billable"], "rate": rate

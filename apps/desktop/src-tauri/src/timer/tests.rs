@@ -573,13 +573,22 @@ fn entry_mutations_keep_timer_and_receipts_across_restart() {
         json!(other_project)
     );
     assert!(edited["entry"]["category"]["rate"].is_null());
-    let stale = invoke(&mut db, Uuid::new_v4(), edit);
+    let stale = invoke(&mut db, Uuid::new_v4(), edit.clone());
     assert_eq!(stale["error"]["current"]["version"], 2);
+    edit["expectedVersion"] = json!(2);
+    edit["reprice"] = Value::Null;
+    let mismatched = invoke(&mut db, Uuid::new_v4(), edit.clone());
+    assert_eq!(mismatched["error"]["code"], "validation");
+    edit["reprice"] = json!({"hourlyMinor": 25000, "currency": "EUR"});
+    let repricing_key = Uuid::new_v4();
+    let repriced = invoke(&mut db, repricing_key, edit.clone());
+    assert_eq!(repriced["entry"]["category"]["rate"], edit["reprice"]);
+    assert_eq!(invoke(&mut db, repricing_key, edit), repriced);
     let deleted = invoke(
         &mut db,
         Uuid::new_v4(),
         json!({"action": "delete_entry",
-        "entryId": added["entry"]["id"], "expectedVersion": 2}),
+        "entryId": added["entry"]["id"], "expectedVersion": 3}),
     );
     assert_eq!(deleted["entry"]["deleted"], true);
     let (day, _) = run(
@@ -599,7 +608,7 @@ fn entry_mutations_keep_timer_and_receipts_across_restart() {
     let outbox: i64 = db
         .query_row("SELECT count(*) FROM timer_outbox", [], |row| row.get(0))
         .unwrap();
-    assert_eq!(outbox, 4);
+    assert_eq!(outbox, 5);
     drop(db);
     fs::remove_dir_all(dir).unwrap();
 }

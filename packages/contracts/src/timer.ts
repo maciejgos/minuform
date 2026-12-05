@@ -46,7 +46,7 @@ type EntryVersion = { entryId: string; expectedVersion: number };
 
 export type EntryCommand =
   | ({ action: "add_entry" } & EntryDetails)
-  | ({ action: "edit_entry" } & EntryVersion & EntryDetails)
+  | ({ action: "edit_entry"; reprice?: TimerCategory["rate"] } & EntryVersion & EntryDetails)
   | ({ action: "delete_entry" } & EntryVersion);
 
 export interface TimerState {
