@@ -1,3 +1,4 @@
+import { useMenuBarElapsed } from "@minuform/ui/display-preferences";
 import type { TimerState } from "@minuform/contracts";
 import { invoke } from "@tauri-apps/api/core";
 import { FirstProjectGate } from "@minuform/ui/onboarding";
@@ -8,8 +9,6 @@ import { DesktopAuth } from "./auth";
 import { useDesktopCatalog } from "./projects";
 import { useDesktopTimer } from "./timer";
 import "./menu-bar.css";
-
-const preferenceKey = "minuform.menu-bar.elapsed";
 
 function setTitle(title: string | null) {
   void invoke("menu_bar_title", { title }).catch(() => undefined);
@@ -91,7 +90,7 @@ function MenuBarWorkspace({ workspaceId, desktopDraftScope, offline, authStatus,
 }
 
 export function MenuBar() {
-  const [showElapsed, setShowElapsed] = useState(() => localStorage.getItem(preferenceKey) === "true");
+  const [showElapsed] = useMenuBarElapsed();
 
   useEffect(() => {
     function dismiss(event: KeyboardEvent) {
@@ -106,14 +105,6 @@ export function MenuBar() {
   return <main className="menu-bar" data-destination="today" aria-label="Minuform timer">
     <header>
       <div className="shell-brand"><span className="shell-mark" aria-hidden="true" />minuform</div>
-      <details>
-        <summary aria-label="Menu bar options">•••</summary>
-        <label><input type="checkbox" checked={showElapsed} onChange={event => {
-          const checked = event.target.checked;
-          localStorage.setItem(preferenceKey, String(checked));
-          setShowElapsed(checked);
-        }} /> Show elapsed in menu bar</label>
-      </details>
     </header>
     <DesktopAuth signedOut={message => <div className="menu-bar-empty">
       <p role="status">{message}</p>

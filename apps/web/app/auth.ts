@@ -1,3 +1,4 @@
+import { accountService } from "@minuform/server/account";
 import { syncService } from "@minuform/server/sync";
 
 import { timerService } from "@minuform/server/timer";
@@ -90,4 +91,14 @@ export function getTimerService() {
 
 export function getSyncService() {
   return syncService(getDatabase());
+}
+
+export function getAccountService() {
+  return accountService(getDatabase());
+}
+
+export async function requestSession(request: Request) {
+  const desktop = request.headers.has("authorization");
+  const secret = desktop ? desktopToken(request) : (await cookies()).get(authCookie("session"))?.value;
+  if (secret && secretPattern.test(secret)) return getAuth().authenticatedSession(secret, desktop ? "desktop" : "web");
 }

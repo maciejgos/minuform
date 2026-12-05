@@ -8,5 +8,5 @@ export default async function TodayPage() {
   const catalog = await getCatalogService().list(userId, workspaceId);
   const initialCatalog = "error" in catalog ? { message: catalog.error.message }
     : catalog;
-  return <WebToday key={workspaceId} workspaceId={workspaceId} initialCatalog={initialCatalog} accountControls={<SignOut />} />;
+  return <WebToday key={workspaceId} workspaceId={workspaceId} initialCatalog={initialCatalog} accountControls={<><a href="/settings">Settings</a><SignOut /></>} />;
 }

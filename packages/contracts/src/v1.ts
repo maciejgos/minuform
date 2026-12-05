@@ -1,6 +1,7 @@
 export interface Workspace {
   id: string;
   timeZone: string;
+  preferredCurrency?: string | null;
   version: number;
 }
 
@@ -13,6 +14,7 @@ export type ApiError =
 export interface UpdateWorkspace {
   expectedVersion: number;
   timeZone: string;
+  preferredCurrency?: string | null;
 }
 
 export interface WorkspaceMutation extends UpdateWorkspace {
@@ -40,3 +42,9 @@ export type * from "./catalog.ts";
 export type * from "./timer.ts";
 
 export type { SyncMutation, SyncChange, SyncSnapshot, SyncPage, SyncPushResult } from "./sync.ts";
+
+export interface AccountSettings {
+  userId: string;
+  sessionId: string;
+  sessions: { id: string; kind: "web" | "desktop"; expiresAt: string }[];
+}

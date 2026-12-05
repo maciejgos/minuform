@@ -2,8 +2,9 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CatalogFields, CatalogRecord } from "@minuform/contracts";
 import { currencyPlaces, decimalSeparator, hourlyRateDecimal, parseHourlyMinor } from "@minuform/domain/catalog";
 
-export function CatalogEditor({ fields, clients, busy, saveDisabled, error, close, save }: {
+export function CatalogEditor({ fields, preferredCurrency, clients, busy, saveDisabled, error, close, save }: {
   fields: CatalogFields;
+  preferredCurrency?: string;
   clients: CatalogRecord[];
   busy: boolean;
   saveDisabled: boolean;
@@ -80,7 +81,7 @@ export function CatalogEditor({ fields, clients, busy, saveDisabled, error, clos
               aria-invalid={validation?.field === "amount" || undefined}
               aria-describedby={validation?.field === "amount" ? "catalog-rate-error" : undefined}
               defaultValue={rate ? hourlyRateDecimal(rate).replace(".", separator) : ""} /></label>
-            <label>Currency <input ref={currencyField} name="currency" maxLength={3} placeholder="USD" defaultValue={rate?.currency}
+            <label>Currency <input ref={currencyField} name="currency" maxLength={3} placeholder="USD" defaultValue={rate?.currency ?? preferredCurrency}
               aria-invalid={validation?.field === "currency" || undefined}
               aria-describedby={validation?.field === "currency" ? "catalog-rate-error" : undefined} /></label>
           </div>

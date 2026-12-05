@@ -1,0 +1,226 @@
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import type { AccountSettings, CatalogRecord, CatalogTransport, UpdateWorkspace, Workspace, WorkspaceMutationResult } from "@minuform/contracts";
+import { currencyPlaces, decimalSeparator, hourlyRateDecimal, parseHourlyMinor } from "@minuform/domain/catalog";
+import { useAppearance } from "./display-preferences";
+import "./settings.css";
+
+export interface SettingsTransport {
+  readWorkspace(): Promise<WorkspaceMutationResult>;
+  saveWorkspace(body: UpdateWorkspace, key: string): Promise<WorkspaceMutationResult>;
+  readAccount(): Promise<AccountSettings>;
+  exportAccount(): Promise<string>;
+  exportLocal?(): Promise<string>;
+  revoke(sessionId: string): Promise<void>;
+  remove(confirmation: string): Promise<void>;
+}
+
+function failure(error: unknown) {
+  return typeof error === "string" ? error : error instanceof Error ? error.message : "The request failed. Try again.";
+}
+
+function requestKey(retry: { current?: { fingerprint: string; key: string } }, body: object) {
+  const fingerprint = JSON.stringify(body);
+  if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
+  return retry.current.key;
+}
+
+export function Settings({ workspaceId, userId, transport, catalog, signOut, nativeDisplay }: {
+  workspaceId: string;
+  userId: string;
+  transport: SettingsTransport;
+  catalog: CatalogTransport;
+  signOut: ReactNode;
+  nativeDisplay?: ReactNode;
+}) {
+  const [appearance, setAppearance] = useAppearance();
+  const [workspace, setWorkspace] = useState<Workspace>();
+  const [rate, setRate] = useState<Extract<CatalogRecord, { kind: "workspace_rate" }> | null>();
+  const [account, setAccount] = useState<AccountSettings>();
+  const [message, setMessage] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const [confirmation, setConfirmation] = useState("");
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  const deleteButton = useRef<HTMLButtonElement>(null);
+  const workspaceRetry = useRef<{ fingerprint: string; key: string }>(undefined);
+  const rateRetry = useRef<{ fingerprint: string; key: string }>(undefined);
+  const inFlight = useRef(false);
+
+  useEffect(() => {
+    let current = true;
+    const rejected = (error: unknown) => { if (current) setError(failure(error)); };
+    void transport.readWorkspace().then(result => {
+      if ("error" in result) throw new Error(result.error.message);
+      if (current) setWorkspace(result.workspace);
+    }).catch(rejected);
+    void transport.readAccount().then(result => { if (current) setAccount(result); }).catch(rejected);
+    void catalog({ method: "GET" }).then(result => {
+      if ("error" in result) throw new Error(result.error.message);
+      if ("offline" in result && result.offline) throw new Error("Connect to manage workspace billing defaults.");
+      if (current) setRate(result.records.find(record => record.kind === "workspace_rate") ?? null);
+    }).catch(rejected);
+    return () => { current = false; };
+  }, [transport, catalog, revision]);
+
+  async function act(run: () => Promise<string>) {
+    if (inFlight.current) return;
+    inFlight.current = true;
+    setBusy(true);
+    setError("");
+    setMessage("");
+    try { setMessage(await run()); }
+    catch (error) { setError(failure(error)); }
+    finally { setBusy(false); inFlight.current = false; }
+  }
+
+  function saveWorkspace(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!workspace) return;
+    const form = new FormData(event.currentTarget);
+    const body = {
+      expectedVersion: workspace.version,
+      timeZone: String(form.get("timeZone")).trim(),
+      preferredCurrency: String(form.get("currency")).trim().toUpperCase() || null,
+    };
+    void act(async () => {
+      const result = await transport.saveWorkspace(body, requestKey(workspaceRetry, body));
+      if ("error" in result) {
+        if (result.error.code === "stale_version") setWorkspace(result.error.current);
+        throw new Error(result.error.code === "stale_version"
+          ? "Workspace defaults changed elsewhere. Review the current values before saving." : result.error.message);
+      }
+      workspaceRetry.current = undefined;
+      setWorkspace(result.workspace);
+      return "Workspace defaults saved.";
+    });
+  }
+
+  function saveRate(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (rate === undefined) return;
+    const form = new FormData(event.currentTarget);
+    const amount = String(form.get("amount")).trim();
+    const currency = String(form.get("currency")).trim().toUpperCase();
+    void act(async () => {
+      const hourlyMinor = amount ? parseHourlyMinor(amount, currency, decimalSeparator()) : undefined;
+      if (amount && (currencyPlaces(currency) === undefined || hourlyMinor === undefined)) {
+        throw new Error("Enter a nonnegative rate with the correct decimal precision and a valid three-letter currency.");
+      }
+      const body = { kind: "workspace_rate" as const, id: workspaceId, expectedVersion: rate?.version ?? 0,
+        rate: hourlyMinor === undefined ? null : { hourlyMinor, currency } };
+      const result = await catalog({ method: "PUT", body, key: requestKey(rateRetry, body) });
+      if ("error" in result) {
+        if (result.error.code === "stale_version") setRevision(value => value + 1);
+        throw new Error(result.error.message);
+      }
+      rateRetry.current = undefined;
+      setRate(result.records.find(record => record.kind === "workspace_rate") ?? null);
+      return "Hourly rate saved.";
+    });
+  }
+
+  const exportLocal = transport.exportLocal;
+  return <div className="settings">
+    <section aria-labelledby="settings-profile">
+      <h2 id="settings-profile">Profile</h2>
+      <p>Signed in with Google</p>
+      <p className="settings-id">Account ID <span>{userId}</span></p>
+      {signOut}
+    </section>
+    <section aria-labelledby="settings-workspace">
+      <h2 id="settings-workspace">Workspace defaults</h2>
+      {workspace && <form key={workspace.version} onSubmit={saveWorkspace}>
+        <fieldset disabled={busy}>
+          <div className="settings-fields">
+            <label>Time zone <input name="timeZone" defaultValue={workspace.timeZone} list="settings-zones" required maxLength={100} /></label>
+            <label>Preferred currency <input name="currency" defaultValue={workspace.preferredCurrency ?? ""} placeholder="USD" maxLength={3} /></label>
+          </div>
+          <datalist id="settings-zones">{["UTC", ...Intl.supportedValuesOf("timeZone")].map(zone => <option key={zone} value={zone} />)}</datalist>
+          <button type="submit">Save workspace defaults</button>
+        </fieldset>
+      </form>}
+      {rate !== undefined && <form key={`${rate?.version ?? 0}:${workspace?.preferredCurrency ?? ""}`} onSubmit={saveRate}>
+        <fieldset disabled={busy}>
+          <div className="settings-fields">
+            <label>Default hourly rate <input name="amount" inputMode="decimal" maxLength={24}
+              defaultValue={rate?.rate ? hourlyRateDecimal(rate.rate).replace(".", decimalSeparator()) : ""} /></label>
+            <label>Rate currency <input name="currency" maxLength={3} defaultValue={rate?.rate?.currency ?? workspace?.preferredCurrency ?? ""} /></label>
+          </div>
+          <p>Used for future entries on projects without their own rate. Clear the amount to remove the default.</p>
+          <button type="submit">Save hourly rate</button>
+        </fieldset>
+      </form>}
+      {!workspace && rate === undefined && !error && <p role="status">Loading workspace defaults…</p>}
+    </section>
+    <section aria-labelledby="settings-display">
+      <h2 id="settings-display">Display</h2>
+      <label>Appearance <select value={appearance} onChange={event => {
+        const value = event.target.value;
+        if (value === "system" || value === "light" || value === "dark") {
+          try { setAppearance(value); }
+          catch { setError("Couldn’t save appearance on this device."); }
+        }
+      }}>
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select></label>
+      {nativeDisplay}
+    </section>
+    <section aria-labelledby="settings-sessions">
+      <h2 id="settings-sessions">Sessions</h2>
+      {account && <ul>
+        {account.sessions.map(session => <li key={session.id}>
+          <div><strong>{session.kind === "desktop" ? "Mac" : "Web"}{session.id === account.sessionId && " · This session"}</strong>
+            <p>Expires {new Date(session.expiresAt).toLocaleDateString()} · {session.id.slice(0, 8)}</p></div>
+          {session.id !== account.sessionId && <button type="button" disabled={busy}
+            aria-label={`Revoke ${session.kind === "desktop" ? "Mac" : "Web"} session ${session.id.slice(0, 8)}`}
+            onClick={() => void act(async () => {
+              await transport.revoke(session.id);
+              setAccount(previous => previous && { ...previous, sessions: previous.sessions.filter(row => row.id !== session.id) });
+              return "Session revoked.";
+            })}>Revoke</button>}
+        </li>)}
+      </ul>}
+      {!account && !error && <p role="status">Loading sessions…</p>}
+    </section>
+    <section aria-labelledby="settings-data">
+      <h2 id="settings-data">Account data</h2>
+      <p>Download your synced workspace, catalog and time entries as JSON.</p>
+      <div className="settings-actions">
+        <button type="button" onClick={() => void act(transport.exportAccount)} disabled={busy || !account}>Export account data</button>
+        {exportLocal && <button type="button" onClick={() => void act(exportLocal)} disabled={busy}>Export this Mac’s journal</button>}
+        <button type="button" ref={deleteButton} onClick={() => {
+          setConfirmation("");
+          deleteDialog.current?.showModal();
+        }} disabled={busy || !account}>Delete account</button>
+      </div>
+    </section>
+    <p role="status">{message}</p>
+    {error && <div role="alert" className="settings-feedback">{error} <button type="button" disabled={busy} onClick={() => {
+      setError("");
+      setRevision(value => value + 1);
+    }}>Reload Settings</button></div>}
+    <dialog ref={deleteDialog} aria-labelledby="settings-delete-title" onClose={() => deleteButton.current?.focus()}
+      onCancel={event => { if (busy) event.preventDefault(); }}>
+      <h2 id="settings-delete-title">Delete your Minuform account?</h2>
+      <p>This permanently removes your synced data and revokes every Minuform session. Sync or export your work on every Mac first.</p>
+      <p>Local journals stay on their Macs. Backups expire according to the hosting provider’s retention policy.</p>
+      <form onSubmit={event => {
+        event.preventDefault();
+        if (confirmation === "DELETE") void act(async () => {
+          try { await transport.remove(confirmation); }
+          catch (error) { deleteDialog.current?.close(); throw error; }
+          return "Account deleted.";
+        });
+      }}>
+        <label>Type DELETE to confirm <input value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy} /></label>
+        <div className="settings-actions">
+          <button type="button" autoFocus disabled={busy} onClick={() => deleteDialog.current?.close()}>Cancel</button>
+          <button type="submit" className="settings-danger" disabled={busy || confirmation !== "DELETE"}>Delete account</button>
+        </div>
+      </form>
+    </dialog>
+  </div>;
+}

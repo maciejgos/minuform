@@ -8,6 +8,8 @@ import "@minuform/ui/history.css";
 import { StrictMode, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { listen } from "@tauri-apps/api/event";
+import { DisplayAppearance } from "@minuform/ui/display-preferences";
+import { DesktopSettings } from "./settings";
 import { MenuBar } from "./menu-bar";
 import { useDesktopTimer } from "./timer";
 import { DesktopSync } from "./sync";
@@ -21,11 +23,13 @@ function subscribeToNavigation(onChange: () => void) {
 
 function getDestination(): Destination {
   const route = window.location.hash.slice(2);
-  return route === "history" || route === "reports" || route === "projects" ? route : "today";
+  return route === "history" || route === "reports" || route === "projects" || route === "settings" ? route : "today";
 }
 
-function DesktopWorkspace({ workspaceId, desktopDraftScope, controls, offline, authStatus }: {
+function DesktopWorkspace({ workspaceId, userId, signOut, desktopDraftScope, controls, offline, authStatus }: {
   workspaceId: string;
+  userId: string;
+  signOut: ReactNode;
   desktopDraftScope: string;
   controls: ReactNode;
   offline: boolean;
@@ -45,8 +49,13 @@ function DesktopWorkspace({ workspaceId, desktopDraftScope, controls, offline, a
     }
   }, [destination]);
 
+  if (destination === "settings") return <AppShell destination="settings" navigationMode="hash"
+    projectsLink headingRef={heading}>
+    <DesktopSettings workspaceId={workspaceId} userId={userId} signOut={signOut} />
+  </AppShell>;
+
   const hasEntryAction = destination === "today" || destination === "history";
-  return <FirstProjectGate transport={transport} offline={offline} today={destination === "today"} accountControls={controls} onComplete={() => {
+  return <FirstProjectGate transport={transport} offline={offline} today={destination === "today"} accountControls={<>{controls}<a href="#/settings">Settings</a></>} onComplete={() => {
     focusToday.current = true;
     window.location.hash = "/today";
   }}>
@@ -75,8 +84,8 @@ function DesktopApp() {
     return () => { void listener.then(remove => remove(), () => undefined); };
   }, []);
   return <DesktopAuth>
-    {(controls, account, offline, authStatus) => <DesktopWorkspace key={`${account.userId}:${account.workspaceId}`}
-      workspaceId={account.workspaceId} desktopDraftScope={`${account.userId}:${account.workspaceId}:main`} controls={controls} offline={offline} authStatus={authStatus} />}
+    {(controls, account, offline, authStatus, signOut) => <DesktopWorkspace key={`${account.userId}:${account.workspaceId}`}
+      workspaceId={account.workspaceId} userId={account.userId} signOut={signOut} desktopDraftScope={`${account.userId}:${account.workspaceId}:main`} controls={controls} offline={offline} authStatus={authStatus} />}
   </DesktopAuth>;
 }
 
@@ -88,6 +97,7 @@ if (!root) {
 
 createRoot(root).render(
   <StrictMode>
+    <DisplayAppearance />
     {new URLSearchParams(location.search).has("menu-bar") ? <MenuBar /> : <DesktopApp />}
   </StrictMode>,
 );

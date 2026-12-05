@@ -19,7 +19,7 @@ export function WebHistory({ workspaceId, initialCatalog, accountControls }: {
   const transport = useWebTimer(workspaceId);
   return <FirstProjectGate transport={catalogs} initialCatalog={initialCatalog} accountControls={accountControls}>
     {catalog => <TodayEntryControls>
-      <AppShell projectsLink destination="history" headingAction={<TodayEntryAction />} workspaceAction={accountControls}>
+      <AppShell projectsLink destination="history" headingAction={<TodayEntryAction />}>
         <History workspaceId={workspaceId} catalog={catalog} transport={transport} />
       </AppShell>
     </TodayEntryControls>}

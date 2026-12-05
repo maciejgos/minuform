@@ -612,3 +612,37 @@ fn entry_mutations_keep_timer_and_receipts_across_restart() {
     drop(db);
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn settings_exports_and_protects_pending_work_by_account() {
+    let dir = std::env::temp_dir().join(format!("minuform-settings-test-{}", Uuid::new_v4()));
+    let storage = TimerStorage::new(dir.clone());
+    let owner = crate::auth::Account {
+        user_id: Uuid::new_v4().to_string(),
+        workspace_id: Uuid::new_v4().to_string(),
+    };
+    let other = crate::auth::Account {
+        user_id: Uuid::new_v4().to_string(),
+        workspace_id: Uuid::new_v4().to_string(),
+    };
+    let path = timer_path(&storage, &owner).unwrap();
+    let mut db = database(&path).unwrap();
+    let project = Uuid::new_v4();
+    let records = vec![json!({"id": project, "kind": "project", "archived": false, "billable": false})];
+    let start = json!({"key": Uuid::new_v4(), "command": {
+        "action": "start", "projectId": project, "taskId": null, "description": "Pending owner work"
+    }});
+    run_at(&mut db, &records, Some(serde_json::from_value(start).unwrap()), clock(1000, 10)).unwrap();
+    drop(db);
+
+    assert!(has_local_work(&storage, &owner).unwrap());
+    assert!(!has_local_work(&storage, &other).unwrap());
+    let exported = export_journal(&storage, &owner).unwrap();
+    assert_eq!(exported["pendingMutations"].as_array().unwrap().len(), 1);
+    assert_eq!(exported["activeTimer"]["category"]["description"], "Pending owner work");
+    let other_export = export_journal(&storage, &other).unwrap();
+    assert!(other_export["activeTimer"].is_null());
+    assert_eq!(other_export["pendingMutations"], json!([]));
+    assert_eq!(export_journal(&storage, &owner).unwrap(), exported);
+    fs::remove_dir_all(dir).unwrap();
+}

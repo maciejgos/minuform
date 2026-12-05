@@ -30,6 +30,7 @@ export type CatalogSnapshot = {
   records: CatalogRecord[];
   revisions?: CatalogRecord[];
   timeZone?: string;
+  preferredCurrency?: string | null;
   firstProjectId?: string;
   offline?: boolean;
 };

@@ -4,6 +4,7 @@ const destinations = {
   today: { title: "Today", empty: "No entries today.", path: "/" },
   history: { title: "History", empty: "No recorded entries yet.", path: "/history" },
   reports: { title: "Reports", empty: "No time to report yet.", path: "/reports" },
+  settings: { title: "Settings", empty: "", path: "/settings" },
   projects: { title: "Projects", empty: "No projects yet.", path: "/projects" },
 } as const;
 
@@ -59,6 +60,10 @@ export function AppShell({
               {destinations[key].title}
             </a>
           ))}
+        </nav>
+        <nav className="shell-navigation shell-settings" aria-label="Settings">
+          <a href={navigationMode === "hash" ? "#/settings" : destinations.settings.path}
+            aria-current={destination === "settings" ? "page" : undefined}>Settings</a>
         </nav>
         <div className="shell-workspace">
           <span aria-hidden="true">P</span>

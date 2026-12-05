@@ -44,6 +44,14 @@ async function desktopCredentials(tx: Transaction, sessionId: string, userId: st
 }
 
 export function authService(db: Database) {
+  async function authenticatedSession(secret: string, kind: "web" | "desktop") {
+    const [account] = await db.select({ sessionId: sessions.id, userId: sessions.userId, workspaceId: workspaces.id })
+      .from(sessions).innerJoin(workspaces, eq(sessions.userId, workspaces.ownerId))
+      .where(and(eq(sessions.accessHash, hash(secret)), eq(sessions.kind, kind), isNull(sessions.revokedAt),
+        gt(sessions.expiresAt, new Date()), gt(sessions.accessExpiresAt, new Date())));
+    return account;
+  }
+
   return {
     async begin(challenge?: string) {
       const state = (challenge ? "d" : "w") + randomSecret().slice(1);
@@ -127,12 +135,10 @@ export function authService(db: Database) {
       });
     },
     async current(secret: string, kind: "web" | "desktop"): Promise<AuthAccount | undefined> {
-      const [account] = await db.select({ userId: sessions.userId, workspaceId: workspaces.id })
-        .from(sessions).innerJoin(workspaces, eq(sessions.userId, workspaces.ownerId))
-        .where(and(eq(sessions.accessHash, hash(secret)), eq(sessions.kind, kind), isNull(sessions.revokedAt),
-          gt(sessions.expiresAt, new Date()), gt(sessions.accessExpiresAt, new Date())));
-      return account;
+      const account = await authenticatedSession(secret, kind);
+      if (account) return { userId: account.userId, workspaceId: account.workspaceId };
     },
+    authenticatedSession,
     async revokeWeb(secret: string) {
       await db.update(sessions).set({ revokedAt: new Date() })
         .where(and(eq(sessions.accessHash, hash(secret)), eq(sessions.kind, "web"), isNull(sessions.revokedAt)));
