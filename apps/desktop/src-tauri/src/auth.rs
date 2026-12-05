@@ -324,24 +324,35 @@ async fn revoke(token: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-#[tauri::command]
-pub async fn auth_sign_out(state: State<'_, AuthState>) -> Result<(), &'static str> {
-    let mut auth = state.lock().await;
-    if let Some(stored) = Stored::load()? {
-        if let Some(ref token) = stored.refresh_token {
-            revoke(token).await?;
+impl Auth {
+    pub(crate) fn finish_sign_out(&mut self) -> Result<(), &'static str> {
+        if let Some(stored) = Stored::load()? {
+            Stored {
+                refresh_token: None,
+                refresh_operation: None,
+                signed_out: true,
+                ..stored
+            }
+            .save()?;
         }
-        Stored {
-            refresh_token: None,
-            refresh_operation: None,
-            signed_out: true,
-            ..stored
-        }
-        .save()?;
+        self.access_token = None;
+        self.revoked = false;
+        self.attempt = None;
+        Ok(())
     }
-    auth.access_token = None;
-    auth.revoked = false;
-    auth.attempt = None;
+}
+
+#[tauri::command]
+pub async fn auth_sign_out(
+    app: AppHandle,
+    state: State<'_, AuthState>,
+) -> Result<(), &'static str> {
+    let mut auth = state.lock().await;
+    if let Some(token) = Stored::load()?.and_then(|stored| stored.refresh_token) {
+        revoke(&token).await?;
+    }
+    auth.finish_sign_out()?;
+    let _ = app.emit("auth-changed", AuthView::SignedOut);
     Ok(())
 }
 

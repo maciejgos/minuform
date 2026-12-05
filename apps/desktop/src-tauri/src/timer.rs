@@ -753,6 +753,49 @@ fn timer_path(
         .join(format!("{digest:x}.sqlite3")))
 }
 
+pub(crate) fn export_journal(
+    storage: &TimerStorage,
+    account: &crate::auth::Account,
+) -> Result<Value, &'static str> {
+    fn snapshot(path: &Path) -> StoreResult<Value> {
+        fn rows(db: &Connection, query: &str) -> StoreResult<Vec<Value>> {
+            let mut statement = db.prepare(query)?;
+            let strings = statement.query_map([], |row| row.get::<_, String>(0))?;
+            strings.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
+        }
+        let mut db = database(path)?;
+        let tx = db.transaction()?;
+        let active = rows(&tx, "SELECT session FROM active_timer")?.pop();
+        Ok(json!({
+            "version": 1,
+            "activeTimer": active,
+            "entries": rows(&tx, "SELECT entry FROM timer_entries ORDER BY session_id")?,
+            "pendingMutations": rows(&tx,
+                "SELECT json_object('key', key, 'occurredAtMs', occurred_at_ms,
+                    'command', json(command), 'result', json(result), 'rejection', rejection)
+                 FROM timer_outbox WHERE reviewed = 0 OR blocks_pending = 1 ORDER BY sequence")?,
+            "recoveryDrafts": conflict::read(&tx)?["drafts"],
+        }))
+    }
+    snapshot(&timer_path(storage, account)?).map_err(|_| STORAGE_ERROR)
+}
+
+pub(crate) fn has_local_work(
+    storage: &TimerStorage,
+    account: &crate::auth::Account,
+) -> Result<bool, &'static str> {
+    let path = timer_path(storage, account)?;
+    let db = database(&path).map_err(|_| STORAGE_ERROR)?;
+    db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM active_timer)
+             OR EXISTS(SELECT 1 FROM timer_outbox WHERE reviewed = 0 OR blocks_pending = 1)
+             OR EXISTS(SELECT 1 FROM timer_conflicts)",
+        [],
+        |row| row.get(0),
+    )
+    .map_err(|_| STORAGE_ERROR)
+}
+
 #[tauri::command]
 pub async fn timer_request<R: Runtime>(
     app: AppHandle<R>,

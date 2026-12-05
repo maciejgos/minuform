@@ -30,8 +30,12 @@ export async function PATCH(request: Request, context: Context) {
     || !("timeZone" in body) || typeof body.timeZone !== "string" || !idempotencyKey) {
     return error("validation", "Invalid workspace mutation", 400);
   }
+  const preferredCurrency = "preferredCurrency" in body ? body.preferredCurrency : undefined;
+  if (preferredCurrency != null && typeof preferredCurrency !== "string") {
+    return error("validation", "Invalid preferred currency", 400);
+  }
   const result = await getWorkspaceService().update(account.userId, workspaceId, {
-    idempotencyKey, expectedVersion: body.expectedVersion, timeZone: body.timeZone,
+    idempotencyKey, expectedVersion: body.expectedVersion, timeZone: body.timeZone, preferredCurrency,
   });
   if ("workspace" in result) return json(result);
   return json(result, result.error.code === "validation" ? 400 : result.error.code === "not_found" ? 404 : 409);

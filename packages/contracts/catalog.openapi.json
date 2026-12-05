@@ -66,6 +66,7 @@
         "records": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogRecord" } },
         "revisions": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogRecord" } },
         "timeZone": { "type": "string" },
+        "preferredCurrency": { "type": ["string", "null"], "pattern": "^[A-Z]{3}$" },
         "firstProjectId": { "type": "string", "format": "uuid" }
       }
     },

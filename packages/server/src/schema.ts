@@ -9,6 +9,7 @@ export const users = pgTable("users", {
 export const workspaces = pgTable("workspaces", {
   id: uuid().primaryKey(),
   ownerId: uuid("owner_id").notNull().unique().references(() => users.id),
+  preferredCurrency: text("preferred_currency"),
   timeZone: text("time_zone").notNull().default("UTC"),
   version: integer().notNull().default(1),
 }, table => [check("workspace_version_positive", sql`${table.version} > 0`)]);

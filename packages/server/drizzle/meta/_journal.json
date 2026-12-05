@@ -43,6 +43,13 @@
       "when": 1796477030641,
       "tag": "0005_workspace_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1796490389005,
+      "tag": "0006_rainy_logan",
+      "breakpoints": true
     }
   ]
 }

@@ -4,6 +4,8 @@
   "private": true,
   "exports": {
     ".": "./src/app-shell.tsx",
+    "./settings": "./src/settings.tsx",
+    "./display-preferences": "./src/display-preferences.ts",
     "./shell.css": "./src/app-shell.css",
     "./welcome": "./src/welcome.tsx",
     "./projects": "./src/projects.tsx",
