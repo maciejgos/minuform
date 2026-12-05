@@ -9,6 +9,7 @@
     "./projects": "./src/projects.tsx",
     "./projects.css": "./src/projects.css",
     "./onboarding": "./src/onboarding.tsx",
+    "./entry-editor": "./src/entry-editor.tsx",
     "./today": "./src/today.tsx",
     "./today.css": "./src/today.css",
     "./history": "./src/history.tsx",

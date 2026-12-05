@@ -17,8 +17,9 @@ export async function mutateEntry(tx: Transaction, entryScope: SQL | undefined,
     .from(timerEntries).where(and(entryScope, eq(timerEntries.id, command.entryId)));
   const prior = existing?.entry;
   if (command.action !== "add_entry") {
-    if (!prior || prior.deleted) return fail("not_found", "This entry is no longer available.");
-    if (prior.finalized) return fail("finalized", "This entry is finalized.");
+    if (!prior) return fail("not_found", "This entry is no longer available.");
+    if (prior.deleted) return { error: { code: "not_found" as const, message: "This entry was deleted.", current: prior } };
+    if (prior.finalized) return { error: { code: "finalized" as const, message: "This entry is finalized.", current: prior } };
     if (prior.version !== command.expectedVersion) return { error: { code: "stale_version" as const, message: "This entry changed. Review the current version.", current: prior } };
   }
   if (command.action === "delete_entry" && prior) {

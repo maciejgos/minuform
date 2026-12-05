@@ -7,8 +7,10 @@ import { History } from "@minuform/ui/history";
 import "@minuform/ui/history.css";
 import { StrictMode, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { listen } from "@tauri-apps/api/event";
 import { MenuBar } from "./menu-bar";
 import { useDesktopTimer } from "./timer";
+import { DesktopSync } from "./sync";
 import { DesktopAuth } from "./auth";
 import { DesktopProjects, useDesktopCatalog } from "./projects";
 
@@ -22,11 +24,12 @@ function getDestination(): Destination {
   return route === "history" || route === "reports" || route === "projects" ? route : "today";
 }
 
-function DesktopWorkspace({ workspaceId, desktopDraftScope, controls, offline }: {
+function DesktopWorkspace({ workspaceId, desktopDraftScope, controls, offline, authStatus }: {
   workspaceId: string;
   desktopDraftScope: string;
   controls: ReactNode;
   offline: boolean;
+  authStatus: "active" | "offline" | "expired";
 }) {
   const transport = useDesktopCatalog(workspaceId);
   const timer = useDesktopTimer(workspaceId);
@@ -58,6 +61,7 @@ function DesktopWorkspace({ workspaceId, desktopDraftScope, controls, offline }:
           element.focus();
         }
       }}>
+      {hasEntryAction && <DesktopSync workspaceId={workspaceId} catalog={catalog} timer={timer} authStatus={authStatus} />}
       {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
         : destination === "history" ? <History workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} offline={offline} />
         : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} local offline={offline} /> : undefined}
@@ -66,9 +70,13 @@ function DesktopWorkspace({ workspaceId, desktopDraftScope, controls, offline }:
 }
 
 function DesktopApp() {
+  useEffect(() => {
+    const listener = listen("review-sync", () => { window.location.hash = "/history"; });
+    return () => { void listener.then(remove => remove(), () => undefined); };
+  }, []);
   return <DesktopAuth>
-    {(controls, account, offline) => <DesktopWorkspace key={`${account.userId}:${account.workspaceId}`}
-      workspaceId={account.workspaceId} desktopDraftScope={`${account.userId}:${account.workspaceId}:main`} controls={controls} offline={offline} />}
+    {(controls, account, offline, authStatus) => <DesktopWorkspace key={`${account.userId}:${account.workspaceId}`}
+      workspaceId={account.workspaceId} desktopDraftScope={`${account.userId}:${account.workspaceId}:main`} controls={controls} offline={offline} authStatus={authStatus} />}
   </DesktopAuth>;
 }
 
