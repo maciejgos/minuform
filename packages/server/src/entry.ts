@@ -10,7 +10,7 @@ import { timerEntries } from "./schema.ts";
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 export async function mutateEntry(tx: Transaction, entryScope: SQL | undefined,
-  workspaceId: string, userId: string, command: EntryCommand, active: TimerSession | null, now: number) {
+  workspaceId: string, userId: string, command: EntryCommand, active: TimerSession | null, now: number, entryId?: string) {
   const fail = <T extends "validation" | "overlap" | "stale_version" | "not_found" | "finalized">(code: T, message: string) =>
     ({ error: { code, message } });
   const [existing] = command.action === "add_entry" ? [] : await tx.select({ entry: timerEntries.entry })
@@ -61,7 +61,7 @@ export async function mutateEntry(tx: Transaction, entryScope: SQL | undefined,
     category = { ...selected, description, rate: prior ? prior.category.rate : selected.rate };
   }
   if (!category) return fail("validation", "Choose a project.");
-  const id = prior?.id ?? randomUUID();
+  const id = prior?.id ?? entryId ?? randomUUID();
   const entry: TimerEntry = {
     ...prior, id, sessionId: prior?.sessionId ?? id, version: (prior?.version ?? 0) + 1,
     category: { ...category, billable, description }, segments,

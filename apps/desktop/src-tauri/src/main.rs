@@ -22,6 +22,7 @@ fn main() {
         .setup(|app| {
             app.manage(timer::TimerStorage::new(app.path().app_data_dir()?));
             auth::listen(app.handle());
+            timer::sync::start(app.handle().clone());
             menu_bar::setup(app)?;
             Ok(())
         })

@@ -1,4 +1,5 @@
 mod entry;
+pub(crate) mod sync;
 
 use crate::{
     auth::{auth_origin, AuthState},
@@ -175,8 +176,16 @@ fn database(path: &Path) -> StoreResult<Connection> {
             "ALTER TABLE active_timer ADD COLUMN clock_reference TEXT;
              PRAGMA user_version = 2;",
         )?,
-        2 => {}
+        2 | 3 => {}
         _ => return Err(STORAGE_ERROR.into()),
+    }
+    if version < 3 {
+        tx.execute_batch(
+            "ALTER TABLE timer_outbox ADD COLUMN rejection TEXT;
+             ALTER TABLE timer_outbox ADD COLUMN blocks_pending INTEGER NOT NULL DEFAULT 0;
+             CREATE TABLE sync_cursor (slot INTEGER PRIMARY KEY CHECK (slot = 1), token TEXT NOT NULL);
+             PRAGMA user_version = 3;",
+        )?;
     }
     tx.commit()?;
     Ok(db)
@@ -668,6 +677,20 @@ fn run(
     Ok(outcome)
 }
 
+fn timer_path(storage: &TimerStorage, account: &crate::auth::Account) -> Result<PathBuf, &'static str> {
+    let scope = format!(
+        "{}:{}:{}",
+        auth_origin()?.origin().ascii_serialization(),
+        account.user_id,
+        account.workspace_id
+    );
+    let digest = Sha256::digest(scope.as_bytes());
+    Ok(storage
+        .app_data
+        .join("timers")
+        .join(format!("{digest:x}.sqlite3")))
+}
+
 #[tauri::command]
 pub async fn timer_request<R: Runtime>(
     app: AppHandle<R>,
@@ -683,17 +706,7 @@ pub async fn timer_request<R: Runtime>(
     if account.workspace_id != workspace_id {
         return Err("Workspace changed. Sign in again to continue.");
     }
-    let scope = format!(
-        "{}:{}:{}",
-        auth_origin()?.origin().ascii_serialization(),
-        account.user_id,
-        workspace_id
-    );
-    let digest = Sha256::digest(scope.as_bytes());
-    let path = storage
-        .app_data
-        .join("timers")
-        .join(format!("{digest:x}.sqlite3"));
+    let path = timer_path(&storage, &account)?;
     let mutation: Option<Mutation> = match mutation.map(serde_json::from_value).transpose() {
         Ok(mutation) => mutation,
         Err(_) => {

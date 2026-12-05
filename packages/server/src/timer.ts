@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
-import type { EntryCommand, TimerCommand, TimerDay, TimerDayResult, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
+import type { EntryCommand, SyncMutation, TimerCommand, TimerDay, TimerDayResult, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
 import { elapsedMs, timerBoundary, transitionTimer } from "@minuform/domain";
 import { resolveWorkCategory } from "@minuform/domain/catalog";
 import { catalogHistory } from "./catalog.ts";
@@ -108,10 +108,17 @@ export function timerService(db: Database, clock = Date.now) {
       }, { isolationLevel: "repeatable read", accessMode: "read only" });
     },
 
-    async execute(userId: string, workspaceId: string, key: string, body: unknown): Promise<TimerResult> {
+    async execute(userId: string, workspaceId: string, key: string, body: unknown, replay?: Pick<SyncMutation, "occurredAtMs" | "entryId" | "sessionId">): Promise<TimerResult> {
       const command = parseCommand(body);
       if (!command || !uuid.test(key)) return failure("validation", "Invalid timer command or idempotency key.");
-      const fingerprint = JSON.stringify(command);
+      if (replay && (!Number.isSafeInteger(replay.occurredAtMs) || replay.occurredAtMs < 0 ||
+        (replay.entryId !== undefined && !uuid.test(replay.entryId)) ||
+        (replay.sessionId !== undefined && !uuid.test(replay.sessionId)) ||
+        (["start", "switch"].includes(command.action) !== (replay.sessionId !== undefined)) ||
+        (["add_entry", "stop", "switch"].includes(command.action) !== (replay.entryId !== undefined)))) {
+        return failure("validation", "Invalid offline journal timestamp or identity.");
+      }
+      const fingerprint = JSON.stringify(replay ? { command, ...replay } : command);
       return db.transaction(async tx => {
         // The catalog also locks this row, so archive and start have a defined order.
         const [workspace] = await tx.select({ id: workspaces.id }).from(workspaces)
@@ -126,87 +133,107 @@ export function timerService(db: Database, clock = Date.now) {
           await tx.insert(timerMutations).values({ workspaceId, key, fingerprint, result });
           return result;
         };
-        const now = clock();
-        const activeScope = and(eq(activeTimers.userId, userId), eq(activeTimers.workspaceId, workspaceId));
-        const [slot] = await tx.select().from(activeTimers).where(activeScope);
-        const active = slot?.session ?? null;
-        const entryScope = and(eq(timerEntries.userId, userId), eq(timerEntries.workspaceId, workspaceId));
-
-        if (command.action === "add_entry" || command.action === "edit_entry" || command.action === "delete_entry") {
-          const result = await mutateEntry(tx, entryScope, workspaceId, userId, command, active, now);
-          return result.error ? { error: result.error } : record({ ...view(active, now), entry: result.entry });
+        const receivedAtMs = clock();
+        if (replay && replay.occurredAtMs > receivedAtMs + 2_000) {
+          return record(failure("clock_recovery", "The Mac journal timestamp is ahead of the server."));
         }
+        const now = replay?.occurredAtMs ?? receivedAtMs;
+        const apply = async (): Promise<TimerResult> => {
+          const activeScope = and(eq(activeTimers.userId, userId), eq(activeTimers.workspaceId, workspaceId));
+          const [slot] = await tx.select().from(activeTimers).where(activeScope);
+          const active = slot?.session ?? null;
+          const entryScope = and(eq(timerEntries.userId, userId), eq(timerEntries.workspaceId, workspaceId));
 
-        if (command.action === "stop") {
-          const [completed] = await tx.select({ entry: timerEntries.entry }).from(timerEntries)
-            .where(and(entryScope, eq(timerEntries.sessionId, command.sessionId)));
-          if (completed) return record({ ...view(active, now), entry: completed.entry });
-        }
-
-        if (command.action === "start") {
-          if (active) return failure("active_timer", "Finish or switch the active timer first.");
-        } else if (!active || active.id !== command.sessionId || active.version !== command.expectedVersion) {
-          return failure("stale_version", "The active timer changed. Refresh and retry.");
-        }
-
-        let next: TimerSession | null = active;
-        let entry: TimerEntry | undefined;
-        if (active && command.action !== "start") {
-          const action = command.action === "switch" ? "stop" : command.action;
-          const end = command.action === "stop" ? command.recoveryEndMs ?? now : now;
-          if (command.action === "stop" && command.recoveryEndMs !== undefined &&
-            (active.journal.openSinceMs === null || end < timerBoundary(active.journal))) {
-            return failure("validation", "Choose an end at or after the open segment start.");
+          if (replay?.entryId) {
+            const [existing] = await tx.select({ id: timerEntries.id }).from(timerEntries)
+              .where(eq(timerEntries.id, replay.entryId));
+            if (existing) return failure("idempotency_conflict", "This entry identity is already in use.");
           }
-          if (command.action === "switch" && now < timerBoundary(active.journal)) {
-            return failure("clock_recovery", "Recover the active timer before switching.");
+          if (replay?.sessionId) {
+            const [existing] = await tx.select({ id: timerEntries.id }).from(timerEntries)
+              .where(eq(timerEntries.sessionId, replay.sessionId));
+            if (existing || active?.id === replay.sessionId) {
+              return failure("idempotency_conflict", "This session identity is already in use.");
+            }
           }
-          const journal = transitionTimer(active.journal, action, end);
-          if (journal === "invalid_transition") return failure(journal, "This action is invalid for the current timer state.");
-          if (journal === "clock_recovery") return failure(journal, "Choose an end time to recover this timer.");
-          if (action === "stop") {
-            entry = { id: randomUUID(), sessionId: active.id, version: 1, category: active.category,
-              segments: journal.segments, durationMs: elapsedMs(journal, end) };
-            next = null;
+          if (command.action === "add_entry" || command.action === "edit_entry" || command.action === "delete_entry") {
+            const result = await mutateEntry(tx, entryScope, workspaceId, userId, command, active, now, replay?.entryId);
+            return result.error ? { error: result.error } : { ...view(active, now), entry: result.entry };
+          }
+
+          if (command.action === "stop" && !replay) {
+            const [completed] = await tx.select({ entry: timerEntries.entry }).from(timerEntries)
+              .where(and(entryScope, eq(timerEntries.sessionId, command.sessionId)));
+            if (completed) return { ...view(active, now), entry: completed.entry };
+          }
+
+          if (command.action === "start") {
+            if (active) return failure("active_timer", "Finish or switch the active timer first.");
+          } else if (!active || active.id !== command.sessionId || active.version !== command.expectedVersion) {
+            return failure("stale_version", "The active timer changed. Refresh and retry.");
+          }
+
+          let next: TimerSession | null = active;
+          let entry: TimerEntry | undefined;
+          if (active && command.action !== "start") {
+            const action = command.action === "switch" ? "stop" : command.action;
+            const end = command.action === "stop" ? command.recoveryEndMs ?? now : now;
+            if (command.action === "stop" && command.recoveryEndMs !== undefined &&
+              (active.journal.openSinceMs === null || end < timerBoundary(active.journal))) {
+              return failure("validation", "Choose an end at or after the open segment start.");
+            }
+            if (command.action === "switch" && now < timerBoundary(active.journal)) {
+              return failure("clock_recovery", "Recover the active timer before switching.");
+            }
+            const journal = transitionTimer(active.journal, action, end);
+            if (journal === "invalid_transition") return failure(journal, "This action is invalid for the current timer state.");
+            if (journal === "clock_recovery") return failure(journal, "Choose an end time to recover this timer.");
+            if (action === "stop") {
+              entry = { id: replay?.entryId ?? randomUUID(), sessionId: active.id, version: 1, category: active.category,
+                segments: journal.segments, durationMs: elapsedMs(journal, end) };
+              next = null;
+            } else {
+              next = { ...active, version: active.version + 1, journal };
+            }
+          }
+
+          if (command.action === "start" || command.action === "switch") {
+            const revisions = await catalogHistory(tx, workspaceId);
+            const category = resolveWorkCategory(revisions, replay ? now : Infinity, command.projectId, command.taskId);
+            if (!category) return failure("validation", "Choose an active project and a task belonging to it.");
+            next = { id: replay?.sessionId ?? randomUUID(), version: 1, category: { ...category, description: command.description },
+              journal: { segments: [], openSinceMs: now } };
+          }
+
+          // A newly opened segment must start after existing work. A recovered end
+          // is checked against every closed segment using half-open intervals.
+          const open = next?.journal.openSinceMs;
+          const segments = entry?.segments.filter(segment => segment.endMs > segment.startMs) ?? [];
+          const overlap = segments.map(segment => sql`(
+            (segment->>'startMs')::bigint < ${segment.endMs} and (segment->>'endMs')::bigint > ${segment.startMs}
+          )`);
+          if (open !== null && open !== undefined) overlap.push(sql`(segment->>'endMs')::bigint > ${open}`);
+          if (overlap.length) {
+            const [conflict] = await tx.select({ id: timerEntries.id }).from(timerEntries)
+              .where(and(entryScope, liveEntry, sql`exists (
+                select 1 from jsonb_array_elements(${timerEntries.entry}->'segments') as segment
+                where (segment->>'endMs')::bigint > (segment->>'startMs')::bigint
+                and (${sql.join(overlap, sql` or `)})
+              )`)).limit(1);
+            if (conflict) return failure("overlap", "This timer would overlap completed work.");
+          }
+
+          if (entry) await tx.insert(timerEntries).values({ id: entry.id, userId, workspaceId, sessionId: entry.sessionId, entry });
+          if (next) {
+            await tx.insert(activeTimers).values({ userId, workspaceId, session: next })
+              .onConflictDoUpdate({ target: activeTimers.userId, set: { workspaceId, session: next } });
           } else {
-            next = { ...active, version: active.version + 1, journal };
+            await tx.delete(activeTimers).where(activeScope);
           }
-        }
-
-        if (command.action === "start" || command.action === "switch") {
-          const revisions = await catalogHistory(tx, workspaceId);
-          const category = resolveWorkCategory(revisions, Infinity, command.projectId, command.taskId);
-          if (!category) return failure("validation", "Choose an active project and a task belonging to it.");
-          next = { id: randomUUID(), version: 1, category: { ...category, description: command.description },
-            journal: { segments: [], openSinceMs: now } };
-        }
-
-        // A newly opened segment must start after existing work. A recovered end
-        // is checked against every closed segment using half-open intervals.
-        const open = next?.journal.openSinceMs;
-        const segments = entry?.segments.filter(segment => segment.endMs > segment.startMs) ?? [];
-        const overlap = segments.map(segment => sql`(
-          (segment->>'startMs')::bigint < ${segment.endMs} and (segment->>'endMs')::bigint > ${segment.startMs}
-        )`);
-        if (open !== null && open !== undefined) overlap.push(sql`(segment->>'endMs')::bigint > ${open}`);
-        if (overlap.length) {
-          const [conflict] = await tx.select({ id: timerEntries.id }).from(timerEntries)
-            .where(and(entryScope, liveEntry, sql`exists (
-              select 1 from jsonb_array_elements(${timerEntries.entry}->'segments') as segment
-              where (segment->>'endMs')::bigint > (segment->>'startMs')::bigint
-              and (${sql.join(overlap, sql` or `)})
-            )`)).limit(1);
-          if (conflict) return failure("overlap", "This timer would overlap completed work.");
-        }
-
-        if (entry) await tx.insert(timerEntries).values({ id: entry.id, userId, workspaceId, sessionId: entry.sessionId, entry });
-        if (next) {
-          await tx.insert(activeTimers).values({ userId, workspaceId, session: next })
-            .onConflictDoUpdate({ target: activeTimers.userId, set: { workspaceId, session: next } });
-        } else {
-          await tx.delete(activeTimers).where(activeScope);
-        }
-        return record({ ...view(next, now), ...(entry && { entry }) });
+          return { ...view(next, now), ...(entry && { entry }) };
+        };
+        const result = await apply();
+        return replay || !("error" in result) ? record(result) : result;
       });
     },
   };
