@@ -50,8 +50,8 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
 
     // The setup draft stays mounted across connectivity changes. Its save
     // checks for a competing project against the server catalog.
-    if ((!settingUp || alternateSetup) && (!hasInitialCatalog || attempt > 0) && (today || !onboarded)) void load();
-    if ((onboarded || alternateSetup) && today) {
+    if ((!settingUp || alternateSetup) && (!hasInitialCatalog || attempt > 0)) void load();
+    if (onboarded || (alternateSetup && today)) {
       window.addEventListener("focus", load);
       window.addEventListener("online", load);
     }
@@ -76,10 +76,10 @@ export function FirstProjectGate({ transport, children, accountControls, onCompl
 
   return <FirstProjectForm
     clients={result.records.filter((record): record is Client => record.kind === "client" && !record.archived)}
-    transport={transport} accountControls={accountControls} offline={offline}
+    preferredCurrency={result.preferredCurrency ?? undefined} transport={transport} accountControls={accountControls} offline={offline}
     finish={catalog => {
       revision.current += 1;
-      setLoaded({ timeZone: result.timeZone, ...catalog });
+      setLoaded({ timeZone: result.timeZone, preferredCurrency: result.preferredCurrency, ...catalog });
       onComplete?.();
     }}
   />;
@@ -102,8 +102,9 @@ function SetupFrame({ title, children, accountControls }: {
   </main>;
 }
 
-function FirstProjectForm({ clients, transport, accountControls, offline, finish }: {
+function FirstProjectForm({ clients, preferredCurrency, transport, accountControls, offline, finish }: {
   clients: Client[];
+  preferredCurrency?: string;
   offline?: boolean;
   transport: CatalogTransport;
   accountControls?: ReactNode;
@@ -122,10 +123,10 @@ function FirstProjectForm({ clients, transport, accountControls, offline, finish
   const [invalid, setInvalid] = useState<"name" | "currency" | "rate">();
   useEffect(() => {
     if (currencyInput.current && !currencyInput.current.value) {
-      currencyInput.current.value = deviceCurrency(navigator.language) ?? "";
+      currencyInput.current.value = preferredCurrency ?? deviceCurrency(navigator.language) ?? "";
     }
     nameInput.current?.focus();
-  }, []);
+  }, [preferredCurrency]);
 
   useEffect(() => {
     if (completedElsewhere) heading.current?.focus();

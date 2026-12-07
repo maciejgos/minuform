@@ -11,7 +11,7 @@ type AuthStatus =
 
 export function DesktopAuth({ children, signedOut }: {
   signedOut?: (message: string) => ReactNode;
-  children: (controls: ReactNode, account: Account, offline: boolean, authStatus: "active" | "offline" | "expired") => ReactNode;
+  children: (controls: ReactNode, account: Account, offline: boolean, authStatus: "active" | "offline" | "expired", signOut: ReactNode) => ReactNode;
 }) {
   const [{ view, revokedSession }, setView] = useReducer(
     (current: { view?: AuthStatus; revokedSession: boolean }, next: AuthStatus) => ({
@@ -125,7 +125,7 @@ export function DesktopAuth({ children, signedOut }: {
 
   const signOutConfirmation = confirmingSignOut && (
     <div className="account-controls" role="group" aria-label="Confirm sign-out">
-      <span>Any unsynced work will be kept for this account.</span>
+      <span>Any running timer and unsynced work will be kept for this account.</span>
       <button className="account-action" disabled={working} onClick={() => {
         setConfirmingSignOut(false);
         void run("auth_sign_out", { status: "signed_out" });
@@ -151,6 +151,10 @@ export function DesktopAuth({ children, signedOut }: {
       view.account,
       view.status !== "active",
       view.status,
+      signOutConfirmation || <>
+        <button type="button" disabled={working} onClick={() => setConfirmingSignOut(true)}>Sign out</button>
+        {message && <p role="alert">{message}</p>}
+      </>,
     );
   }
 

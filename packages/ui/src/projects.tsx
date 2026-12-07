@@ -22,6 +22,7 @@ function formatRate(rate: HourlyRate) {
 
 export function Projects({ transport, workspaceId }: { transport: CatalogTransport; workspaceId: string }) {
   const [records, setRecords] = useState<CatalogRecord[]>();
+  const [preferredCurrency, setPreferredCurrency] = useState<string>();
   const [offline, setOffline] = useState(false);
   const [error, setError] = useState<string>();
   const [editorError, setEditorError] = useState<string>();
@@ -62,6 +63,7 @@ export function Projects({ transport, workspaceId }: { transport: CatalogTranspo
       if ("error" in result) setError(result.error.message);
       else {
         setRecords(result.records);
+        setPreferredCurrency("preferredCurrency" in result ? result.preferredCurrency ?? undefined : undefined);
         setOffline("offline" in result && result.offline === true);
         setError(undefined);
       }
@@ -223,7 +225,7 @@ export function Projects({ transport, workspaceId }: { transport: CatalogTranspo
       <span className="catalog-meta">Workspace rate {workspaceRate?.rate ? formatRate(workspaceRate.rate) : "not set"}</span>
       <button disabled={readOnly} onClick={event => open(event.currentTarget, workspaceRate ?? { kind: "workspace_rate", rate: null }, workspaceRate)}>Edit workspace rate</button>
     </div>}
-    {editor && <CatalogEditor fields={editor.fields} clients={clients} close={() => {
+    {editor && <CatalogEditor preferredCurrency={preferredCurrency} fields={editor.fields} clients={clients} close={() => {
       void createConflict?.clear();
       setCreateConflict(undefined);
       setEditor(undefined);

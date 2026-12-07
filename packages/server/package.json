@@ -21,6 +21,7 @@
   },
   "exports": {
     ".": "./src/workspaces.ts",
+    "./account": "./src/account.ts",
     "./auth": "./src/auth.ts",
     "./apple": "./src/apple.ts",
     "./database": "./src/database.ts",

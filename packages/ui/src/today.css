@@ -1,35 +1,21 @@
 .app-shell:is([data-destination="today"], [data-destination="history"]),
 .menu-bar[data-destination="today"] {
-  --canvas: #f9f5ef;
-  --sidebar: #eee8e0;
-  --text: #201c19;
-  --muted: #625a54;
-  --rule: #d9d0c6;
-  --selection: #ded5cb;
-  --accent: #aa412d;
-  --on-accent: #fffaf5;
-  --today-inset: #f2ebe3;
-  --today-control-border: #8d7e72;
+  --canvas: light-dark(#f9f5ef, #211e1c);
+  --sidebar: light-dark(#eee8e0, #272321);
+  --text: light-dark(#201c19, #f6eee5);
+  --muted: light-dark(#625a54, #bfb1a5);
+  --rule: light-dark(#d9d0c6, #49413b);
+  --selection: light-dark(#ded5cb, #3a322d);
+  --accent: light-dark(#aa412d, #eb907a);
+  --on-accent: light-dark(#fffaf5, #281a16);
+  --today-inset: light-dark(#f2ebe3, #2b2521);
+  --today-control-border: light-dark(#8d7e72, #8d7d71);
   background: var(--canvas);
   color: var(--text);
   grid-template-columns: clamp(11.875rem, 17vw, 15.5rem) minmax(0, 1fr);
 }
 
-@media (prefers-color-scheme: dark) {
-  .app-shell:is([data-destination="today"], [data-destination="history"]),
-  .menu-bar[data-destination="today"] {
-    --canvas: #211e1c;
-    --sidebar: #272321;
-    --text: #f6eee5;
-    --muted: #bfb1a5;
-    --rule: #49413b;
-    --selection: #3a322d;
-    --accent: #eb907a;
-    --on-accent: #281a16;
-    --today-inset: #2b2521;
-    --today-control-border: #8d7d71;
-  }
-}
+
 
 [data-destination="today"] .shell-sidebar {
   padding: clamp(2.5rem, 5vw, 4.5rem) 1rem 1.5rem;

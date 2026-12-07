@@ -1,0 +1,57 @@
+.settings { max-inline-size: 45rem; }
+.settings section {
+  border-block-start: 1px solid var(--rule);
+  padding-block: 1.25rem 1.75rem;
+}
+.settings h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+.settings p { color: var(--muted); font-size: 0.875rem; line-height: 1.5; margin: 0.4rem 0 0.75rem; }
+.settings-id span { overflow-wrap: anywhere; }
+.settings form + form { margin-block-start: 1.25rem; }
+.settings fieldset { border: 0; padding: 0; margin: 0; min-inline-size: 0; }
+.settings-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 0.75rem;
+}
+.settings label { display: grid; gap: 0.35rem; font-size: 0.875rem; margin-block-end: 0.75rem; max-inline-size: 25rem; }
+.settings :is(button, input, select) {
+  border: 1px solid var(--muted);
+  border-radius: 0.5rem;
+  background: var(--canvas);
+  color: var(--text);
+  font: inherit;
+  min-block-size: 2.5rem;
+  padding: 0.45rem 0.7rem;
+  max-inline-size: 100%;
+}
+.settings button { font-size: 0.875rem; cursor: pointer; }
+.settings button:disabled { opacity: 0.55; cursor: default; }
+.settings :is(button, input, select):focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.settings ul { padding: 0; margin: 0; list-style: none; }
+.settings li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; border-block-end: 1px solid var(--rule); padding-block: 0.65rem; }
+.settings li:last-child { border-block-end: 0; }
+.settings li p { margin: 0.15rem 0 0; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.settings .settings-feedback { color: var(--accent); }
+.settings dialog {
+  width: min(27rem, calc(100% - 2rem));
+  border: 1px solid var(--rule);
+  border-radius: 0.75rem;
+  background: var(--canvas);
+  color: var(--text);
+  padding: 1.5rem;
+}
+.settings dialog::backdrop { background: rgb(0 0 0 / 45%); }
+.settings .settings-danger { color: var(--on-accent); background: var(--accent); border-color: var(--accent); }
+.settings input[type="checkbox"] { accent-color: var(--accent); }
+.settings label:has(input[type="checkbox"]) { display: flex; align-items: center; gap: 0.6rem; }
+
+@media (min-width: 46.001rem) {
+  [data-destination="settings"] .shell-sidebar {
+    position: sticky;
+    inset-block-start: 0;
+    align-self: start;
+    block-size: 100dvh;
+    overflow-y: auto;
+  }
+}

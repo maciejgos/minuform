@@ -116,8 +116,17 @@ pub async fn catalog_request(
             // A cache write failure must not turn a committed server write into a failed save.
             let previous = last_synced(&path);
             let mut snapshot = json!({"records": records});
-            for field in ["timeZone", "firstProjectId", "revisions"] {
-                if let Some(value) = result.get(field).or_else(|| previous.get(field)) {
+            for field in [
+                "timeZone",
+                "preferredCurrency",
+                "firstProjectId",
+                "revisions",
+            ] {
+                let value =
+                    result
+                        .get(field)
+                        .or_else(|| if reading { None } else { previous.get(field) });
+                if let Some(value) = value {
                     snapshot[field] = value.clone();
                 }
             }
