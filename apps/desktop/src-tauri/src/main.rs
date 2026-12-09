@@ -1,5 +1,6 @@
 mod auth;
 mod catalog;
+mod downloads;
 mod menu_bar;
 mod settings;
 mod timer;
@@ -34,6 +35,7 @@ fn main() {
             auth::auth_sign_out,
             catalog::catalog_request,
             settings::settings_request,
+            downloads::save_report_csv,
             timer::timer_request,
             menu_bar::menu_bar_action,
             menu_bar::menu_bar_title

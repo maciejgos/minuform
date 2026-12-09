@@ -5,7 +5,9 @@ import {
   currentReportMonth, reportLedger, reportReadWindows, reportTrend, summarizeReport,
   type ReportPeriod,
 } from "@minuform/domain/report";
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { reportCsv } from "@minuform/domain/report-csv";
+import { useEffect, useMemo, useRef, useState, type ComponentProps, type FormEvent } from "react";
+import { AppShell } from "./app-shell";
 import { formatMinorUnits } from "./billing";
 import { useOnline } from "./connection";
 
@@ -76,12 +78,29 @@ function Trend({ points, weekly, onWeekly }: {
   </section>;
 }
 
-export function Reports({ catalog, transport, subscribe, local = false, offline = false }: {
+function downloadCsv(filename: string, csv: string) {
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  try {
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+  return "CSV download started.";
+}
+
+export function Reports({ catalog, transport, subscribe, local = false, offline = false, shell, saveCsv = downloadCsv }: {
   catalog: CatalogSnapshot;
   transport: Pick<TimerTransport, "read">;
   subscribe?: (refresh: () => void) => () => void;
   local?: boolean;
   offline?: boolean;
+  shell?: Pick<ComponentProps<typeof AppShell>, "navigationMode" | "headingRef" | "workspaceAction">;
+  saveCsv?: (filename: string, csv: string) => string | Promise<string>;
 }) {
   const timeZone = catalog.timeZone ?? "UTC";
   const [now, setNow] = useState<number>();
@@ -97,6 +116,9 @@ export function Reports({ catalog, transport, subscribe, local = false, offline 
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [failure, setFailure] = useState<ReadError>();
   const [attempt, retry] = useState(0);
+  const [exporting, setExporting] = useState(false);
+  const exportPending = useRef(false);
+  const [exportFeedback, setExportFeedback] = useState<{ message: string; error?: boolean }>();
   const online = useOnline();
   const read = transport.read;
 
@@ -130,9 +152,10 @@ export function Reports({ catalog, transport, subscribe, local = false, offline 
 
   const entries = snapshot?.period === period && snapshot?.read === read ? snapshot.entries : undefined;
   const error = failure?.period === period && failure?.read === read ? failure.message : undefined;
-  const report = useMemo(() => entries && period ? summarizeReport(reportLedger(entries, {
+  const rows = useMemo(() => entries && period ? reportLedger(entries, {
     ...period, clientId, projectId,
-  }, timeZone)) : undefined, [entries, period, clientId, projectId, timeZone]);
+  }, timeZone) : undefined, [entries, period, clientId, projectId, timeZone]);
+  const report = useMemo(() => rows && summarizeReport(rows), [rows]);
   const points = useMemo(() => report && period ? reportTrend(period, report.byDate, weekly) : [],
     [report, period, weekly]);
   const names = useMemo(() => new Map(catalog.records.filter(record => record.kind !== "workspace_rate")
@@ -152,56 +175,85 @@ export function Reports({ catalog, transport, subscribe, local = false, offline 
     if (from !== period?.from || through !== period?.through) setChosenPeriod({ from, through });
   }
 
-  return <section className="reports" aria-label="Time report">
-    {period && <div className="reports-filters">
-      <form className="reports-filters" onSubmit={changePeriod} onChange={() => setPeriodError(false)}>
-        <label>From<input type="date" name="from" min="1970-01-01" max="9999-12-31" required defaultValue={period.from} /></label>
-        <label>Through<input type="date" name="through" min="1970-01-01" max="9999-12-31" required defaultValue={period.through}
-          aria-invalid={periodError} aria-describedby={periodError ? "reports-period-error" : undefined} /></label>
-        <button type="submit">Apply dates</button>
-      </form>
-      <label><span id="reports-client-label">Client</span><select aria-labelledby="reports-client-label" value={clientId} onChange={event => setClient(event.target.value)}>
-        <option value="">All clients</option>
-        {clients.map(record => <option key={record.id} value={record.id}>{record.name}{record.archived ? " (archived)" : ""}</option>)}
-      </select></label>
-      <label><span id="reports-project-label">Project</span><select aria-labelledby="reports-project-label" value={projectId} onChange={event => setProject(event.target.value)}>
-        <option value="">All projects</option>
-        {projects.map(record => <option key={record.id} value={record.id}>{record.name}{record.archived ? " (archived)" : ""}</option>)}
-      </select></label>
-    </div>}
-    {periodError && <p id="reports-period-error" role="alert">Choose an end date on or after the start date.</p>}
-    {(offline || !online || catalog.offline) && <p role="status">{local ? "Offline · Showing entries saved on this Mac." : "Offline · The report may be out of date."}</p>}
-    {error && <p role="status">{error} <button type="button" onClick={() => retry(value => value + 1)}>Retry</button></p>}
-    {!report && !error && <p role="status">Loading report…</p>}
-    {report && <>
-      <dl className="reports-metrics">
-        <div><dt>Total tracked</dt><dd>{duration(report.trackedMs)}</dd></div>
-        <div><dt>Billable time</dt><dd>{duration(report.billableMs)}</dd>
-          {report.trackedMs > 0 && <dd className="reports-note">{formatPercent.format(report.billableMs / report.trackedMs)} of tracked time</dd>}</div>
-        <div><dt>Estimated value</dt>
-          {report.amounts.size ? [...report.amounts].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) =>
-            <dd key={currency}>{formatMinorUnits(amount, currency)}</dd>) : <dd className="reports-note">No rated billable time</dd>}
-          {report.unratedMs > 0 && <dd className="reports-note">{duration(report.unratedMs)} unrated billable time</dd>}
-        </div>
-      </dl>
-      {report.trackedMs === 0 ? <p className="reports-panel" role="status">No recorded time matches these dates and filters.</p>
-        : <div className="reports-panels">
-          <Trend points={points} weekly={weekly} onWeekly={setWeekly} />
-          <section className="reports-panel" aria-label="Time breakdown">
-            <header><h2>By {group}</h2><label><span id="reports-group-label">Group by</span><select aria-labelledby="reports-group-label" value={group} onChange={event =>
-              setGroup(event.target.value === "client" ? "client" : "project")}>
-              <option value="project">Project</option><option value="client">Client</option>
-            </select></label></header>
-            <ul className="reports-breakdown">
-              {[...(group === "client" ? report.byClient : report.byProject)]
-                .sort(([idA, a], [idB, b]) => b - a || (idA ?? "").localeCompare(idB ?? "")).map(([id, ms], index) => <li key={id ?? "standalone"}>
-                  <div><strong>{id === null ? "No client" : names.get(id) ?? (group === "client" ? "Client unavailable" : "Project unavailable")}</strong>
-                    <span>{duration(ms)} · {formatPercent.format(ms / report.trackedMs)}</span></div>
-                  <div className="reports-track" aria-hidden="true"><div data-peak={index === 0} style={{ width: `${ms / report.trackedMs * 100}%` }} /></div>
-                </li>)}
-            </ul>
-          </section>
-        </div>}
-    </>}
-  </section>;
+  const canExport = Boolean(rows && period && !error && !periodError && !exporting);
+
+  async function exportCsv() {
+    if (!canExport || !rows || !period || exportPending.current) return;
+    exportPending.current = true;
+    setExporting(true);
+    setExportFeedback(undefined);
+    try {
+      const filename = `minuform-${period.from}-to-${period.through}.csv`;
+      const message = await saveCsv(filename, reportCsv(rows, names, timeZone));
+      setExportFeedback({ message });
+    } catch {
+      setExportFeedback({ message: "Couldn’t export the CSV. Try again.", error: true });
+    } finally {
+      exportPending.current = false;
+      setExporting(false);
+    }
+  }
+
+  return <AppShell {...shell} projectsLink destination="reports" headingAction={
+    <button className="reports-export" type="button" aria-disabled={!canExport} onClick={() => void exportCsv()}>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4" />
+      </svg>
+      Export CSV
+    </button>
+  }>
+    <section className="reports" aria-label="Time report">
+      {period && <div className="reports-filters">
+        <form className="reports-filters" onSubmit={changePeriod} onChange={() => setPeriodError(false)}>
+          <label>From<input type="date" name="from" min="1970-01-01" max="9999-12-31" required defaultValue={period.from} /></label>
+          <label>Through<input type="date" name="through" min="1970-01-01" max="9999-12-31" required defaultValue={period.through}
+            aria-invalid={periodError} aria-describedby={periodError ? "reports-period-error" : undefined} /></label>
+          <button type="submit">Apply dates</button>
+        </form>
+        <label><span id="reports-client-label">Client</span><select aria-labelledby="reports-client-label" value={clientId} onChange={event => setClient(event.target.value)}>
+          <option value="">All clients</option>
+          {clients.map(record => <option key={record.id} value={record.id}>{record.name}{record.archived ? " (archived)" : ""}</option>)}
+        </select></label>
+        <label><span id="reports-project-label">Project</span><select aria-labelledby="reports-project-label" value={projectId} onChange={event => setProject(event.target.value)}>
+          <option value="">All projects</option>
+          {projects.map(record => <option key={record.id} value={record.id}>{record.name}{record.archived ? " (archived)" : ""}</option>)}
+        </select></label>
+      </div>}
+      {exportFeedback && <p className="reports-export-feedback" role={exportFeedback.error ? "alert" : "status"}>{exportFeedback.message}</p>}
+      {periodError && <p id="reports-period-error" role="alert">Choose an end date on or after the start date.</p>}
+      {(offline || !online || catalog.offline) && <p role="status">{local ? "Offline · Showing entries saved on this Mac." : "Offline · The report may be out of date."}</p>}
+      {error && <p role="status">{error} <button type="button" onClick={() => retry(value => value + 1)}>Retry</button></p>}
+      {!report && !error && <p role="status">Loading report…</p>}
+      {report && <>
+        <dl className="reports-metrics">
+          <div><dt>Total tracked</dt><dd>{duration(report.trackedMs)}</dd></div>
+          <div><dt>Billable time</dt><dd>{duration(report.billableMs)}</dd>
+            {report.trackedMs > 0 && <dd className="reports-note">{formatPercent.format(report.billableMs / report.trackedMs)} of tracked time</dd>}</div>
+          <div><dt>Estimated value</dt>
+            {report.amounts.size ? [...report.amounts].sort(([a], [b]) => a.localeCompare(b)).map(([currency, amount]) =>
+              <dd key={currency}>{formatMinorUnits(amount, currency)}</dd>) : <dd className="reports-note">No rated billable time</dd>}
+            {report.unratedMs > 0 && <dd className="reports-note">{duration(report.unratedMs)} unrated billable time</dd>}
+          </div>
+        </dl>
+        {report.trackedMs === 0 ? <p className="reports-panel" role="status">No recorded time matches these dates and filters.</p>
+          : <div className="reports-panels">
+            <Trend points={points} weekly={weekly} onWeekly={setWeekly} />
+            <section className="reports-panel" aria-label="Time breakdown">
+              <header><h2>By {group}</h2><label><span id="reports-group-label">Group by</span><select aria-labelledby="reports-group-label" value={group} onChange={event =>
+                setGroup(event.target.value === "client" ? "client" : "project")}>
+                <option value="project">Project</option><option value="client">Client</option>
+              </select></label></header>
+              <ul className="reports-breakdown">
+                {[...(group === "client" ? report.byClient : report.byProject)]
+                  .sort(([idA, a], [idB, b]) => b - a || (idA ?? "").localeCompare(idB ?? "")).map(([id, ms], index) => <li key={id ?? "standalone"}>
+                    <div><strong>{id === null ? "No client" : names.get(id) ?? (group === "client" ? "Client unavailable" : "Project unavailable")}</strong>
+                      <span>{duration(ms)} · {formatPercent.format(ms / report.trackedMs)}</span></div>
+                    <div className="reports-track" aria-hidden="true"><div data-peak={index === 0} style={{ width: `${ms / report.trackedMs * 100}%` }} /></div>
+                  </li>)}
+              </ul>
+            </section>
+          </div>}
+      </>}
+    </section>
+  </AppShell>;
 }
