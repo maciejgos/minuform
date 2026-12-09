@@ -16,7 +16,9 @@
     "./today": "./src/today.tsx",
     "./today.css": "./src/today.css",
     "./history": "./src/history.tsx",
-    "./history.css": "./src/history.css"
+    "./history.css": "./src/history.css",
+    "./reports": "./src/reports.tsx",
+    "./reports.css": "./src/reports.css"
   },
   "peerDependencies": {
     "react": "^19.0.0"
