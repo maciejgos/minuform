@@ -75,6 +75,8 @@ function clientIsActive(record: CatalogRecord | undefined) {
   return record?.kind === "client" && !record.archived;
 }
 
+type RatePreview = { projectId: string; startMs: number; rate: TimerEntry["category"]["rate"] };
+
 type Attempt = { command: EntryCommand; key: string };
 export type EntryRecovery = {
   attempt?: Attempt;
@@ -87,6 +89,7 @@ export type EntryRecovery = {
     taskId: string;
     description: string;
     billable?: boolean;
+    repricePreview?: RatePreview;
   };
 };
 export function useEntryRecovery(workspaceId: string, desktopDraftScope?: string) {
@@ -144,7 +147,7 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   const [projectId, setProjectId] = useState(restored?.projectId ?? entry?.category.projectId ?? defaultProject?.id ?? "");
   const [taskId, setTaskId] = useState(restored?.taskId ?? entry?.category.taskId ?? "");
   const [description, setDescription] = useState(restored?.description ?? entry?.category.description ?? "");
-  const [repricePreview, setRepricePreview] = useState<{ projectId: string; startMs: number; rate: TimerEntry["category"]["rate"] }>();
+  const [repricePreview, setRepricePreview] = useState(restored?.repricePreview);
   const [billable, setBillable] = useState<boolean | undefined>(restored ? restored.billable : entry?.category.billable);
   const [pending, setPending] = useState(false);
   const [uncertain, setUncertain] = useState(selection.recovery?.attempt);
@@ -167,8 +170,8 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
     if (confirm) confirmation.current?.focus();
   }, [confirm]);
 
-  const draft = useMemo(() => ({ entry, start, end, projectId, taskId, description, billable }),
-    [entry, start, end, projectId, taskId, description, billable]);
+  const draft = useMemo(() => ({ entry, start, end, projectId, taskId, description, billable, repricePreview }),
+    [entry, start, end, projectId, taskId, description, billable, repricePreview]);
   const previousDraft = useRef(draft);
   const [draftError, setDraftError] = useState(false);
   useLayoutEffect(() => {
@@ -370,12 +373,13 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
       <p className="entry-duration">Duration <strong>{durationMs === undefined ? "—"
         : `${Math.floor(durationMs / 3_600_000)}h ${Math.floor(durationMs / 60_000) % 60}m${durationMs % 60_000 >= 1000 ? ` ${Math.floor(durationMs / 1000) % 60}s` : ""}`}</strong></p>
       {isBillable && category && <p className="entry-duration">{entry ? "Saved rate" : "Rate"} <strong>{describeRate(savedRate)}</strong></p>}
-      {canReprice && !readOnly && !recovering && <label className="entry-billable">
+      {canReprice && !readOnly && <label className="entry-billable">
         <input type="checkbox" checked={repricing} disabled={draftDisabled || !!current}
           onChange={event => setRepricePreview(event.target.checked && startMs !== undefined
             ? { projectId, startMs, rate: historicalRate } : undefined)} />
         Use historical rate for this start time · {describeRate(historicalRate)}
       </label>}
+      {canReprice && repricePreview && !repricing && <p role="status">The rate preview changed. Review it before applying it.</p>}
       {recovering && <p className="today-muted">{entry
         ? "The draft stays on this Mac until the save syncs."
         : "Save the interval you want to keep. Time trimmed from this segment will be discarded after it syncs."}</p>}

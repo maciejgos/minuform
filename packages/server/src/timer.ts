@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { EntryCommand, SyncMutation, TimerCommand, TimerDay, TimerDayResult, TimerEntry, TimerResult, TimerSession, TimerState } from "@minuform/contracts";
 import { elapsedMs, timerBoundary, transitionTimer } from "@minuform/domain";
-import { resolveWorkCategory } from "@minuform/domain/catalog";
+import { resolveWorkCategory, sameRate } from "@minuform/domain/catalog";
 import { catalogHistory, parseRate } from "./catalog.ts";
 import { mutateEntry } from "./entry.ts";
 import type { Database } from "./database.ts";
@@ -111,7 +111,7 @@ export function timerService(db: Database, clock = Date.now) {
       }, { isolationLevel: "repeatable read", accessMode: "read only" });
     },
 
-    async execute(userId: string, workspaceId: string, key: string, body: unknown, replay?: Pick<SyncMutation, "occurredAtMs" | "entryId" | "sessionId">): Promise<TimerResult> {
+    async execute(userId: string, workspaceId: string, key: string, body: unknown, replay?: Pick<SyncMutation, "occurredAtMs" | "entryId" | "sessionId" | "expectedRate">): Promise<TimerResult> {
       const command = parseCommand(body);
       if (!command || !uuid.test(key)) return failure("validation", "Invalid timer command or idempotency key.");
       if (replay && (!Number.isSafeInteger(replay.occurredAtMs) || replay.occurredAtMs < 0 ||
@@ -121,7 +121,9 @@ export function timerService(db: Database, clock = Date.now) {
         (["add_entry", "stop", "switch"].includes(command.action) !== (replay.entryId !== undefined)))) {
         return failure("validation", "Invalid offline journal timestamp or identity.");
       }
-      const fingerprint = JSON.stringify(replay ? { command, ...replay } : command);
+      const { expectedRate, ...identity } = replay ?? {};
+      // Rate is a guard on the first write. Keep the receipt identity compatible with queued retries.
+      const fingerprint = JSON.stringify(replay ? { command, ...identity } : command);
       return db.transaction(async tx => {
         // The catalog also locks this row, so archive and start have a defined order.
         const [workspace] = await tx.select({ id: workspaces.id }).from(workspaces)
@@ -160,7 +162,7 @@ export function timerService(db: Database, clock = Date.now) {
             }
           }
           if (command.action === "add_entry" || command.action === "edit_entry" || command.action === "delete_entry") {
-            const result = await mutateEntry(tx, entryScope, workspaceId, userId, command, active, now, replay?.entryId);
+            const result = await mutateEntry(tx, entryScope, workspaceId, userId, command, active, now, replay?.entryId, expectedRate);
             return result.error ? { error: result.error } : { ...view(active, now), entry: result.entry };
           }
 
@@ -204,6 +206,9 @@ export function timerService(db: Database, clock = Date.now) {
             const revisions = await catalogHistory(tx, workspaceId);
             const category = resolveWorkCategory(revisions, replay ? now : Infinity, command.projectId, command.taskId);
             if (!category) return failure("validation", "Choose an active project and a task belonging to it.");
+            if (expectedRate !== undefined && !sameRate(expectedRate, category.rate)) {
+              return failure("stale_version", "The rate changed while this Mac was offline. Review the saved time and its rate.");
+            }
             next = { id: replay?.sessionId ?? randomUUID(), version: 1, category: { ...category, description: command.description },
               journal: { segments: [], openSinceMs: now } };
           }

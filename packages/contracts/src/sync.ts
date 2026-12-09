@@ -5,6 +5,7 @@ export interface SyncMutation {
   occurredAtMs: number;
   command: TimerCommand | EntryCommand;
   sessionId?: string;
+  expectedRate?: TimerSession["category"]["rate"];
   entryId?: string;
 }
 

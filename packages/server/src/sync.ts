@@ -1,3 +1,4 @@
+import { parseRate } from "./catalog.ts";
 import { and, eq, sql } from "drizzle-orm";
 import type { SyncChange, SyncPage, SyncSnapshot } from "@minuform/contracts";
 import type { Database } from "./database.ts";
@@ -60,13 +61,14 @@ export function syncService(db: Database) {
         return { error: { code: "validation", message: "Invalid sync mutation." } };
       }
       const { key, command, occurredAtMs, entryId, sessionId } = input as Record<string, unknown>;
-      if (typeof key !== "string" || typeof occurredAtMs !== "number" ||
+      const expectedRate = parseRate((input as Record<string, unknown>).expectedRate);
+      if (("expectedRate" in input && expectedRate === undefined) || typeof key !== "string" || typeof occurredAtMs !== "number" ||
         (entryId !== undefined && typeof entryId !== "string") ||
         (sessionId !== undefined && typeof sessionId !== "string")) {
         return { error: { code: "validation", message: "Invalid sync mutation." } };
       }
       return timerService(db).execute(actorId, workspaceId, key, command, {
-        occurredAtMs, entryId: entryId?.toLowerCase(), sessionId: sessionId?.toLowerCase(),
+        occurredAtMs, entryId: entryId?.toLowerCase(), sessionId: sessionId?.toLowerCase(), expectedRate,
       });
     },
   };

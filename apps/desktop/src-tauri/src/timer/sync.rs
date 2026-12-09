@@ -45,6 +45,14 @@ impl Pending {
         });
         if matches!(action, "start" | "switch") {
             body["sessionId"] = self.result["active"]["id"].clone();
+            if let Some(rate) = self.result["active"]["category"].get("rate") {
+                body["expectedRate"] = rate.clone();
+            }
+        }
+        if action == "add_entry" {
+            if let Some(rate) = self.result["entry"]["category"].get("rate") {
+                body["expectedRate"] = rate.clone();
+            }
         }
         if matches!(action, "add_entry" | "stop" | "switch") {
             body["entryId"] = self.result["entry"]["id"].clone();

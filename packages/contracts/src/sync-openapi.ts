@@ -54,6 +54,8 @@ export default {
     SyncMutation: object({
       key: uuid, occurredAtMs: { type: "integer", minimum: 0 },
       sessionId: { ...uuid, description: "Local ID of the new session for start or switch." },
+      expectedRate: { anyOf: [object({ hourlyMinor: { type: "integer", minimum: 0 }, currency: { type: "string" } }), { type: "null" }],
+        description: "Rate the Mac previewed for a new timer session or manual entry." },
       entryId: { ...uuid, description: "Local ID of the new entry for add, stop or switch." },
       command: { oneOf: [
         { allOf: [object({ action: { const: "start" } }), ref("TimerSelection")] },

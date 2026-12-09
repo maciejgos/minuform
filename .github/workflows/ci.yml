@@ -13,6 +13,23 @@ jobs:
     name: TypeScript and frontend builds
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: minuform
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:minuform@127.0.0.1:5432/postgres
+      DATABASE_URL_UNPOOLED: postgresql://postgres:minuform@127.0.0.1:5432/postgres
+      MINUFORM_PUBLIC_ORIGIN: http://localhost:3000
+      TIMER_TEST_ORIGIN: http://localhost:3000
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,6 +41,17 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      - run: node --test packages/domain/test/*.test.ts
+      - run: npm run db:migrate -w @minuform/server
+      - name: Run PostgreSQL and HTTP integration tests
+        run: |
+          ./node_modules/.bin/next start apps/web --hostname 127.0.0.1 &
+          web_pid=$!
+          trap 'kill "$web_pid"' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 --fail --silent \
+            "$TIMER_TEST_ORIGIN/api/v1/openapi" >/dev/null
+          node --test --test-concurrency=1 packages/server/test/*.test.ts
+
 
   macos:
     name: Native macOS check
@@ -42,3 +70,5 @@ jobs:
         run: npm run build -w @minuform/desktop
       - name: Check Tauri with embedded frontend assets
         run: cargo check --manifest-path apps/desktop/src-tauri/Cargo.toml --features custom-protocol
+      - name: Run native journal and sync tests
+        run: cargo test --locked --manifest-path apps/desktop/src-tauri/Cargo.toml --features custom-protocol
