@@ -1,6 +1,7 @@
 import type { CatalogSnapshot, TimerCategory, TimerEntry, TimerJournal, TimerResult, TimerSession, TimerTransport } from "@minuform/contracts";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { formatMinorUnits } from "@minuform/ui/billing";
 import { EntryEditor, timeField } from "@minuform/ui/entry-editor";
 import { useEffect, useRef, useState } from "react";
 import type { useDesktopTimer } from "./timer";
@@ -73,6 +74,9 @@ function Version({ label, item, catalog, openSinceMs }: {
   return <div>
     <strong>{label}{item.version !== undefined && ` · Version ${item.version}`}{item.deleted && " · Deleted"}</strong>
     <p>{project}{task && ` / ${task}`} · {category.billable ? "Billable" : "Non-billable"}</p>
+    {category.billable && <p>{category.rate
+      ? `${formatMinorUnits(BigInt(category.rate.hourlyMinor), category.rate.currency)}/h`
+      : "Unrated"}</p>}
     {category.description && <p>{category.description}</p>}
     <ul>{item.segments.map(({ startMs, endMs }, i) => <li key={i}>
       {format.format(startMs)} – {format.format(endMs)}

@@ -10,7 +10,7 @@ import { timerEntries } from "./schema.ts";
 type Transaction = Parameters<Parameters<Database["transaction"]>[0]>[0];
 
 export async function mutateEntry(tx: Transaction, entryScope: SQL | undefined,
-  workspaceId: string, userId: string, command: EntryCommand, active: TimerSession | null, now: number, entryId?: string) {
+  workspaceId: string, userId: string, command: EntryCommand, active: TimerSession | null, now: number, entryId?: string, expectedRate?: TimerEntry["category"]["rate"]) {
   const fail = <T extends "validation" | "overlap" | "stale_version" | "not_found" | "finalized">(code: T, message: string) =>
     ({ error: { code, message } });
   const [existing] = command.action === "add_entry" ? [] : await tx.select({ entry: timerEntries.entry })
@@ -70,6 +70,9 @@ export async function mutateEntry(tx: Transaction, entryScope: SQL | undefined,
       return fail("validation", "The historical rate changed. Reopen the entry to review the rate.");
     }
     category = { ...category, rate };
+  }
+  if (command.action === "add_entry" && expectedRate !== undefined && !sameRate(expectedRate, category.rate)) {
+    return fail("stale_version", "The rate changed while this Mac was offline. Review the saved time and its rate.");
   }
   const id = prior?.id ?? entryId ?? randomUUID();
   const entry: TimerEntry = {

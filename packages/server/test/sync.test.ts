@@ -69,7 +69,21 @@ test("Mac journal replay, web readback, pagination and cursor recovery over HTTP
     const start: SyncMutation = { key: randomUUID(), sessionId, occurredAtMs: now,
       command: { action: "start", ...selection } };
     assert.equal((await post(start, { cookie, origin: "https://example.com" })).status, 403);
-    const started = await push(start);
+    const staleRate: SyncMutation = { ...start, key: randomUUID(), expectedRate: { hourlyMinor: 15_000, currency: "PLN" } };
+    const rateConflict = await push(staleRate);
+    assert.ok("error" in rateConflict && rateConflict.error.code === "stale_version");
+    assert.deepEqual(await push(staleRate), rateConflict);
+    assert.equal((await bootstrap()).active, null);
+
+    const staleManualRate: SyncMutation = {
+      key: randomUUID(), entryId: randomUUID(), occurredAtMs: now + 1, expectedRate: staleRate.expectedRate,
+      command: { action: "add_entry", ...selection, startMs: now, endMs: now + 1, billable: true },
+    };
+    const manualConflict = await push(staleManualRate);
+    assert.ok("error" in manualConflict && manualConflict.error.code === "stale_version");
+    assert.deepEqual((await bootstrap()).entries, []);
+
+    const started = await push({ ...start, expectedRate: null });
     assert.ok("active" in started && started.active?.id === sessionId);
     const pauseAt = now + 100;
     const pause = { ...start, occurredAtMs: pauseAt, key: randomUUID(), sessionId: undefined,
