@@ -148,6 +148,6 @@ running `docker compose up`. Register
 | `npm run typecheck` | Check both TypeScript apps. |
 | `npm run build` | Build the Next.js app and Vite frontend. |
 
-The workspace currently opens a shared app shell on both surfaces. Domain, contracts, and server packages are reserved for the first product slice. The desktop bundle identifier is provisional and packaging is disabled pending a distribution decision.
+For web deployment, macOS packaging, and release verification, see the [release candidate guide](docs/MF-18.md).
 
 GitHub Actions runs [CI](.github/workflows/ci.yml) on pull requests and pushes to `main`. The Linux job type-checks both apps and builds their frontends. The macOS job builds the desktop frontend and checks the Tauri binary with embedded assets.
