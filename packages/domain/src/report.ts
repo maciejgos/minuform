@@ -1,5 +1,5 @@
 import { Temporal } from "@js-temporal/polyfill";
-import { dailyLedger } from "./ledger.ts";
+import { datedLedger } from "./ledger.ts";
 import type { Segment } from "./time.ts";
 
 export type ReportPeriod = { from: string; through: string };
@@ -33,15 +33,15 @@ export function* reportReadWindows({ from, through }: ReportPeriod) {
   }
 }
 
-export function reportLedger(entries: readonly ReportEntry[], filters: ReportFilters, timeZone: string) {
+export function reportLedger<Entry extends ReportEntry>(entries: readonly Entry[], filters: ReportFilters, timeZone: string) {
   return entries.flatMap(entry => {
     const { clientId, projectId, billable, rate } = entry.category;
     if (entry.deleted || (filters.clientId && clientId !== filters.clientId) ||
       (filters.projectId && projectId !== filters.projectId)) return [];
 
-    return dailyLedger(entry.segments, timeZone, billable ? rate?.hourlyMinor ?? null : null)
+    return datedLedger(entry.segments, timeZone, billable ? rate?.hourlyMinor ?? null : null)
       .filter(row => row.date >= filters.from && row.date <= filters.through)
-      .map(row => ({ ...row, clientId, projectId, billable, currency: billable ? rate?.currency ?? null : null }));
+      .map(row => ({ ...row, entry, clientId, projectId, billable, currency: billable ? rate?.currency ?? null : null }));
   });
 }
 

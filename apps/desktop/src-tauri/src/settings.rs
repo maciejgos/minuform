@@ -1,12 +1,11 @@
 use crate::{
     auth::{auth_origin, client, AuthState, AuthView},
+    downloads::save_download,
     timer::{export_journal, has_local_work, TimerStorage},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{fs::OpenOptions, io::Write, os::unix::fs::OpenOptionsExt};
-use tauri::{Emitter, Manager, State};
-use uuid::Uuid;
+use tauri::{Emitter, State};
 
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
@@ -21,28 +20,8 @@ pub enum SettingsRequest {
 }
 
 fn save_export(app: &tauri::AppHandle, kind: &str, data: &Value) -> Result<Value, &'static str> {
-    let directory = app
-        .path()
-        .download_dir()
-        .map_err(|_| "The Downloads folder is unavailable.")?;
-    let name = format!("minuform-{kind}-{}.json", Uuid::new_v4());
-    let path = directory.join(&name);
     let bytes = serde_json::to_vec_pretty(data).map_err(|_| "Couldn’t prepare the export.")?;
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(&path)
-        .map_err(|_| "Couldn’t save the export to Downloads.")?;
-    if file
-        .write_all(&bytes)
-        .and_then(|_| file.sync_all())
-        .is_err()
-    {
-        drop(file);
-        let _ = std::fs::remove_file(&path);
-        return Err("Couldn’t finish saving the export to Downloads.");
-    }
+    let name = save_download(app, &format!("minuform-{kind}"), "json", &bytes)?;
     Ok(json!({ "file": name }))
 }
 

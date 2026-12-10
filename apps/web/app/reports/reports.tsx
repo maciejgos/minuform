@@ -1,6 +1,5 @@
 "use client";
 
-import { AppShell } from "@minuform/ui";
 import { FirstProjectGate } from "@minuform/ui/onboarding";
 import { Reports } from "@minuform/ui/reports";
 import "@minuform/ui/reports.css";
@@ -16,8 +15,6 @@ export function WebReports({ workspaceId, initialCatalog, accountControls }: {
   const catalogs = useWebCatalog(workspaceId);
   const transport = useWebTimer(workspaceId);
   return <FirstProjectGate transport={catalogs} initialCatalog={initialCatalog} accountControls={accountControls}>
-    {catalog => <AppShell projectsLink destination="reports">
-      <Reports catalog={catalog} transport={transport} />
-    </AppShell>}
+    {catalog => <Reports catalog={catalog} transport={transport} />}
   </FirstProjectGate>;
 }

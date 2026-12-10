@@ -9,6 +9,7 @@ import { Reports } from "@minuform/ui/reports";
 import "@minuform/ui/reports.css";
 import { StrictMode, useEffect, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { DisplayAppearance } from "@minuform/ui/display-preferences";
 import { DesktopSettings } from "./settings";
@@ -61,11 +62,18 @@ function DesktopWorkspace({ workspaceId, userId, signOut, desktopDraftScope, con
     focusToday.current = true;
     window.location.hash = "/today";
   }}>
-    {catalog => <TodayEntryControls key={destination}><AppShell destination={destination}
+    {catalog => destination === "reports"
+      ? <Reports catalog={catalog} {...timer} local offline={offline || authStatus === "expired"}
+          shell={{ navigationMode: "hash", workspaceAction: controls, headingRef: heading }}
+          saveCsv={async (filename, csv) => {
+            const file = await invoke<string>("save_report_csv", { workspaceId, filename, csv });
+            return `Saved ${file} in Downloads.`;
+          }} />
+      : <TodayEntryControls key={destination}><AppShell destination={destination}
       navigationMode="hash"
       headingDetail={destination === "today" && <TodayDate timeZone={catalog.timeZone} />}
-      headingAction={hasEntryAction ? <TodayEntryAction /> : destination === "reports" ? undefined : controls}
-      workspaceAction={hasEntryAction || destination === "reports" ? controls : undefined} projectsLink headingRef={element => {
+      headingAction={hasEntryAction ? <TodayEntryAction /> : controls}
+      workspaceAction={hasEntryAction ? controls : undefined} projectsLink headingRef={element => {
         heading.current = element;
         if (element && focusToday.current) {
           focusToday.current = false;
@@ -75,7 +83,6 @@ function DesktopWorkspace({ workspaceId, userId, signOut, desktopDraftScope, con
       {hasEntryAction && <DesktopSync workspaceId={workspaceId} catalog={catalog} timer={timer} authStatus={authStatus} />}
       {destination === "projects" ? <DesktopProjects workspaceId={workspaceId} />
         : destination === "history" ? <History workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} offline={offline} />
-        : destination === "reports" ? <Reports catalog={catalog} {...timer} local offline={offline || authStatus === "expired"} />
         : destination === "today" ? <Today workspaceId={workspaceId} catalog={catalog} desktopDraftScope={desktopDraftScope} {...timer} local offline={offline} /> : undefined}
     </AppShell></TodayEntryControls>}
   </FirstProjectGate>;

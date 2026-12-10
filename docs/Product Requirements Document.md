@@ -241,7 +241,9 @@ The initial CSV format includes:
 
 CSV files should use UTF-8 and safe spreadsheet-compatible formatting. Formula-like text must be escaped to prevent spreadsheet formula injection.
 
-The export interface allows selection of reporting period and client.
+Export CSV uses the dates, client and project applied in Reports. Both dates are inclusive in the workspace timezone. An entry spanning midnight contributes a row to each local date on which work occurred. The timestamps show the first start and last end on that date, with UTC offsets. They can span pauses, which are excluded from both duration columns.
+
+Use duration in milliseconds for exact reconciliation. Decimal hours are displayed to nine decimal places. Amounts use the historical hourly rate, rounded half up to the nearest minor unit for the entire entry. Minor units are allocated to dates by largest remainder before period filtering, with ties going to the earlier date. Sum amounts separately in each currency. Non-billable and unrated work have blank rate and amount fields. An empty report exports the header row.
 
 **Acceptance criteria:** Export totals match the report calculations, with documented rounding conventions and correct handling of time zones.
 
