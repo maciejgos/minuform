@@ -6,6 +6,10 @@ export function googleProvider(env: NodeJS.ProcessEnv) {
   const { GOOGLE_CLIENT_ID: clientId, GOOGLE_CLIENT_SECRET: clientSecret,
     MINUFORM_PUBLIC_ORIGIN: publicOrigin } = env;
   if (!clientId || !clientSecret || !publicOrigin) throw new Error("Google sign-in is not configured");
+  const allowedEmail = env.MINUFORM_GOOGLE_ALLOWED_EMAIL?.trim().toLowerCase();
+  if (allowedEmail !== undefined && !/^[^\s@,]+@[^\s@,]+$/.test(allowedEmail)) {
+    throw new Error("Expected one Google account email address");
+  }
   const origin = new URL(publicOrigin);
   const local = env.NODE_ENV === "development" && origin.protocol === "http:" && origin.hostname === "localhost";
   if (origin.origin !== publicOrigin || (origin.protocol !== "https:" && !local)) {
@@ -24,7 +28,7 @@ export function googleProvider(env: NodeJS.ProcessEnv) {
   return {
     async authorize(state: string, nonce: string, verifier: string) {
       return oidc.buildAuthorizationUrl(configuration, {
-        redirect_uri: callback.href, scope: "openid", state, nonce,
+        redirect_uri: callback.href, scope: allowedEmail === undefined ? "openid" : "openid email", state, nonce,
         code_challenge_method: "S256",
         code_challenge: await oidc.calculatePKCECodeChallenge(verifier),
       });
@@ -37,6 +41,11 @@ export function googleProvider(env: NodeJS.ProcessEnv) {
       });
       const claims = response.claims();
       if (!claims?.sub) throw new Error("Google subject is missing");
+      if (allowedEmail !== undefined && (
+        claims.email_verified !== true || typeof claims.email !== "string" || claims.email.toLowerCase() !== allowedEmail
+      )) {
+        throw new Error("Google account is not authorized");
+      }
       return { issuer, subject: claims.sub };
     },
   };
