@@ -7,8 +7,10 @@ import { useWebCatalog } from "../projects/projects";
 async function request(path: string, init?: RequestInit) {
   const response = await fetch(path, { ...init, cache: "no-store" });
   if (response.status === 204) return null;
-  const result = await response.json();
-  if (!response.ok && !result.error) throw new Error(result.message ?? "Settings is unavailable. Try again.");
+  const result = await response.json().catch(() => undefined);
+  if (!result || (!response.ok && !result.error)) {
+    throw new Error(result?.message ?? "Settings is unavailable. Try again.");
+  }
   return result;
 }
 
