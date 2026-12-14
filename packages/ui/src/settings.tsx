@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AccountSettings, CatalogRecord, CatalogTransport, UpdateWorkspace, Workspace, WorkspaceMutationResult } from "@minuform/contracts";
-import { currencyPlaces, decimalSeparator, hourlyRateDecimal, parseHourlyMinor } from "@minuform/domain/catalog";
+import { decimalSeparator, hourlyRateDecimal, parseHourlyMinor, supportedCurrencies } from "@minuform/domain/catalog";
 import { useAppearance } from "./display-preferences";
 import "./settings.css";
+
+const timeZones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])];
 
 export interface SettingsTransport {
   readWorkspace(): Promise<WorkspaceMutationResult>;
@@ -22,6 +24,11 @@ function requestKey(retry: { current?: { fingerprint: string; key: string } }, b
   const fingerprint = JSON.stringify(body);
   if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: crypto.randomUUID() };
   return retry.current.key;
+}
+
+function valueOptions(values: readonly string[], savedValue: string) {
+  const choices = savedValue && !values.includes(savedValue) ? [savedValue, ...values] : values;
+  return choices.map(value => <option key={value} value={value}>{value}</option>);
 }
 
 export function Settings({ workspaceId, userId, transport, catalog, signOut, nativeDisplay }: {
@@ -104,8 +111,8 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
     const currency = String(form.get("currency")).trim().toUpperCase();
     void act(async () => {
       const hourlyMinor = amount ? parseHourlyMinor(amount, currency, decimalSeparator()) : undefined;
-      if (amount && (currencyPlaces(currency) === undefined || hourlyMinor === undefined)) {
-        throw new Error("Enter a nonnegative rate with the correct decimal precision and a valid three-letter currency.");
+      if (amount && hourlyMinor === undefined) {
+        throw new Error("Choose a supported currency and enter a nonnegative rate with the correct decimal precision.");
       }
       const body = { kind: "workspace_rate" as const, id: workspaceId, expectedVersion: rate?.version ?? 0,
         rate: hourlyMinor === undefined ? null : { hourlyMinor, currency } };
@@ -121,6 +128,8 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
   }
 
   const exportLocal = transport.exportLocal;
+  const preferredCurrency = workspace?.preferredCurrency ?? "";
+  const rateCurrency = rate?.rate?.currency ?? preferredCurrency;
   return <div className="settings">
     <section aria-labelledby="settings-profile">
       <h2 id="settings-profile">Profile</h2>
@@ -133,19 +142,26 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
       {workspace && <form key={workspace.version} onSubmit={saveWorkspace}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
-            <label>Time zone <input name="timeZone" defaultValue={workspace.timeZone} list="settings-zones" required maxLength={100} /></label>
-            <label>Preferred currency <input name="currency" defaultValue={workspace.preferredCurrency ?? ""} placeholder="USD" maxLength={3} /></label>
+            <label>Time zone <select name="timeZone" defaultValue={workspace.timeZone} required>
+              {valueOptions(timeZones, workspace.timeZone)}
+            </select></label>
+            <label>Preferred currency <select name="currency" defaultValue={preferredCurrency}>
+              <option value="">No preference</option>
+              {valueOptions(supportedCurrencies, preferredCurrency)}
+            </select></label>
           </div>
-          <datalist id="settings-zones">{["UTC", ...Intl.supportedValuesOf("timeZone")].map(zone => <option key={zone} value={zone} />)}</datalist>
           <button type="submit">Save workspace defaults</button>
         </fieldset>
       </form>}
-      {rate !== undefined && <form key={`${rate?.version ?? 0}:${workspace?.preferredCurrency ?? ""}`} onSubmit={saveRate}>
+      {rate !== undefined && <form key={`${rate?.version ?? 0}:${preferredCurrency}`} onSubmit={saveRate}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
             <label>Default hourly rate <input name="amount" inputMode="decimal" maxLength={24}
               defaultValue={rate?.rate ? hourlyRateDecimal(rate.rate).replace(".", decimalSeparator()) : ""} /></label>
-            <label>Rate currency <input name="currency" maxLength={3} defaultValue={rate?.rate?.currency ?? workspace?.preferredCurrency ?? ""} /></label>
+            <label>Rate currency <select name="currency" defaultValue={rateCurrency}>
+              <option value="">Select currency</option>
+              {valueOptions(supportedCurrencies, rateCurrency)}
+            </select></label>
           </div>
           <p>Used for future entries on projects without their own rate. Clear the amount to remove the default.</p>
           <button type="submit">Save hourly rate</button>
