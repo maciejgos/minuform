@@ -1,8 +1,13 @@
-const currencies = new Set(Intl.supportedValuesOf("currency"));
+export const supportedCurrencies: readonly string[] = Intl.supportedValuesOf("currency");
+const currencies = new Set(supportedCurrencies);
+
+function currencyFractionDigits(currency: string) {
+  return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+}
 
 export function currencyPlaces(currency: string) {
   if (!currencies.has(currency)) return undefined;
-  return new Intl.NumberFormat("en", { style: "currency", currency }).resolvedOptions().maximumFractionDigits;
+  return currencyFractionDigits(currency);
 }
 
 export function decimalSeparator(locale?: string) {
@@ -26,7 +31,8 @@ export function sameRate(left: Rate | null, right: Rate | null) {
 }
 
 export function hourlyRateDecimal(rate: Rate) {
-  const places = currencyPlaces(rate.currency) ?? 2;
+  // A saved currency can be missing from the runtime's list of choices.
+  const places = /^[A-Z]{3}$/.test(rate.currency) ? currencyFractionDigits(rate.currency) ?? 2 : 2;
   const digits = String(rate.hourlyMinor).padStart(places + 1, "0");
   if (places === 0) return digits;
   return `${digits.slice(0, -places)}.${digits.slice(-places)}`;
