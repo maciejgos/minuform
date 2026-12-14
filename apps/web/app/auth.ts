@@ -26,7 +26,7 @@ let database: ReturnType<typeof connectDatabase>["db"] | undefined;
 
 function getDatabase() {
   if (!process.env.DATABASE_URL) throw new Error("Database is not configured");
-  return database ??= connectDatabase(process.env.DATABASE_URL).db;
+  return database ??= connectDatabase(process.env.DATABASE_URL, process.env.DATABASE_CA_CERT).db;
 }
 
 export function getAuth() {

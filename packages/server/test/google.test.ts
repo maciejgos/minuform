@@ -16,12 +16,20 @@ test("Google sign-in binds the authorization response and validates the Google i
   assert.throws(() => googleProvider({ ...env, NODE_ENV: "production" }));
   assert.throws(() => googleProvider({ ...env, MINUFORM_PUBLIC_ORIGIN: "http://example.test" }));
 
+  const allowedEmail = "tester@example.test";
+  const restricted = googleProvider({ ...env, MINUFORM_GOOGLE_ALLOWED_EMAIL: allowedEmail });
+  for (const invalidEmail of ["", "invalid", "first@example.test,second@example.test"]) {
+    assert.throws(() => googleProvider({ ...env, MINUFORM_GOOGLE_ALLOWED_EMAIL: invalidEmail }));
+  }
+
   const verifier = randomSecret();
   const state = randomSecret();
   const nonce = randomSecret();
   const url = await provider.authorize(state, nonce, verifier);
   assert.equal(url.searchParams.get("redirect_uri"), callback);
   assert.equal(url.searchParams.get("scope"), "openid");
+  const restrictedUrl = await restricted.authorize(state, nonce, verifier);
+  assert.equal(restrictedUrl.searchParams.get("scope"), "openid email");
   assert.equal(url.searchParams.get("code_challenge_method"), "S256");
   assert.equal(url.searchParams.get("code_challenge"), createHash("sha256").update(verifier).digest("base64url"));
 
@@ -47,6 +55,17 @@ test("Google sign-in binds the authorization response and validates the Google i
   const params = new URLSearchParams({ state, code: "fixture-code" });
   token = await signed();
   assert.deepEqual(await provider.verify(params, state, nonce, verifier), { issuer, subject: "google-subject" });
+  for (const claims of [
+    {},
+    { email: allowedEmail, email_verified: false },
+    { email: allowedEmail, email_verified: "true" },
+    { email: "other@example.test", email_verified: true },
+  ]) {
+    token = await signed(claims);
+    await assert.rejects(() => restricted.verify(params, state, nonce, verifier), /not authorized/);
+  }
+  token = await signed({ email: allowedEmail.toUpperCase(), email_verified: true });
+  assert.deepEqual(await restricted.verify(params, state, nonce, verifier), { issuer, subject: "google-subject" });
   await assert.rejects(() => provider.verify(params, "wrong-state", nonce, verifier));
   for (const claims of [{ nonce: "wrong" }, { aud: "wrong" }, { iss: "https://wrong.test" }, { exp: 1 }]) {
     token = await signed(claims);
