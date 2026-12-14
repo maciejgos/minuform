@@ -39,6 +39,12 @@ export function AppShell({
   projectsLink = false,
 }: AppShellProps) {
   const page = destinations[destination];
+  const hashNavigation = navigationMode === "hash";
+  const projects = projectsLink && (
+    <a className="shell-projects-link" href={hashNavigation ? "#/projects" : destinations.projects.path}
+      aria-current={destination === "projects" ? "page" : undefined}>Projects</a>
+  );
+  const workspaceControls = workspaceAction && <div className="shell-workspace-action">{workspaceAction}</div>;
 
   return (
     <div className="app-shell" data-destination={destination}>
@@ -51,7 +57,7 @@ export function AppShell({
           {navigation.map((key) => (
             <a
               key={key}
-              href={navigationMode === "hash" ? `#/${key}` : destinations[key].path}
+              href={hashNavigation ? `#/${key}` : destinations[key].path}
               aria-current={key === destination ? "page" : undefined}
             >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -61,19 +67,33 @@ export function AppShell({
             </a>
           ))}
         </nav>
-        <nav className="shell-navigation shell-settings" aria-label="Settings">
-          <a href={navigationMode === "hash" ? "#/settings" : destinations.settings.path}
-            aria-current={destination === "settings" ? "page" : undefined}>Settings</a>
-        </nav>
-        <div className="shell-workspace">
-          <span aria-hidden="true">P</span>
-          <div>
-            {destination === "today" ? <><strong>Personal</strong><small>Workspace</small></> : "Personal workspace"}
-            {projectsLink && <a className="shell-projects-link" href={navigationMode === "hash" ? "#/projects" : "/projects"}
-              aria-current={destination === "projects" ? "page" : undefined}>Projects</a>}
+        {hashNavigation ? (
+          <>
+            <nav className="shell-navigation shell-settings" aria-label="Settings">
+              <a href="#/settings" aria-current={destination === "settings" ? "page" : undefined}>Settings</a>
+            </nav>
+            <div className="shell-workspace">
+              <span aria-hidden="true">P</span>
+              <div>
+                {destination === "today" ? <><strong>Personal</strong><small>Workspace</small></> : "Personal workspace"}
+                {projects}
+              </div>
+              {workspaceControls}
+            </div>
+          </>
+        ) : (
+          <div className="shell-web-footer">
+            <nav aria-label="Workspace">
+              <a className="shell-profile-link" href={destinations.settings.path} aria-label="Personal workspace settings"
+                aria-current={destination === "settings" ? "page" : undefined}>
+                <span className="shell-profile-avatar" aria-hidden="true">P</span>
+                <span>Personal<span className="shell-profile-description">Workspace</span></span>
+              </a>
+              {projects}
+            </nav>
+            {workspaceControls}
           </div>
-          {workspaceAction && <div className="shell-workspace-action">{workspaceAction}</div>}
-        </div>
+        )}
       </header>
       <main className="shell-main" aria-labelledby="page-title">
         <div className="shell-heading">

@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import type { AccountSettings, CatalogRecord, CatalogTransport, UpdateWorkspace, Workspace, WorkspaceMutationResult } from "@minuform/contracts";
-import { currencyPlaces, decimalSeparator, hourlyRateDecimal, parseHourlyMinor } from "@minuform/domain/catalog";
+import { decimalSeparator, hourlyRateDecimal, parseHourlyMinor, supportedCurrencies } from "@minuform/domain/catalog";
 import { useAppearance } from "./display-preferences";
 import "./settings.css";
+
+// Intl omits the Etc/GMT fixed-offset zones even though it accepts them.
+const fixedOffsetTimeZones = [
+  "Etc/GMT",
+  ...Array.from({ length: 12 }, (_, index) => `Etc/GMT+${index + 1}`),
+  ...Array.from({ length: 14 }, (_, index) => `Etc/GMT-${index + 1}`),
+];
+const timeZones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone"), ...fixedOffsetTimeZones])];
 
 export interface SettingsTransport {
   readWorkspace(): Promise<WorkspaceMutationResult>;
@@ -24,6 +32,11 @@ function requestKey(retry: { current?: { fingerprint: string; key: string } }, b
   return retry.current.key;
 }
 
+function valueOptions(values: readonly string[], savedValue: string) {
+  const choices = savedValue && !values.includes(savedValue) ? [savedValue, ...values] : values;
+  return choices.map(value => <option key={value} value={value}>{value}</option>);
+}
+
 export function Settings({ workspaceId, userId, transport, catalog, signOut, nativeDisplay }: {
   workspaceId: string;
   userId: string;
@@ -36,16 +49,23 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
   const [workspace, setWorkspace] = useState<Workspace>();
   const [rate, setRate] = useState<Extract<CatalogRecord, { kind: "workspace_rate" }> | null>();
   const [account, setAccount] = useState<AccountSettings>();
+  const [sessionsError, setSessionsError] = useState("");
+  const [sessionsRevision, setSessionsRevision] = useState(0);
+  const [revocation, setRevocation] = useState<{ status: "pending"; id: string }
+    | { status: "success" } | { status: "failed"; message: string }>();
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [confirmation, setConfirmation] = useState("");
+  const sessionsHeading = useRef<HTMLHeadingElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
   const workspaceRetry = useRef<{ fingerprint: string; key: string }>(undefined);
   const rateRetry = useRef<{ fingerprint: string; key: string }>(undefined);
   const inFlight = useRef(false);
+  const currentSession = account?.sessions.find(session => session.id === account.sessionId);
+  const revoking = revocation?.status === "pending";
 
   useEffect(() => {
     let current = true;
@@ -54,7 +74,6 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
       if ("error" in result) throw new Error(result.error.message);
       if (current) setWorkspace(result.workspace);
     }).catch(rejected);
-    void transport.readAccount().then(result => { if (current) setAccount(result); }).catch(rejected);
     void catalog({ method: "GET" }).then(result => {
       if ("error" in result) throw new Error(result.error.message);
       if ("offline" in result && result.offline) throw new Error("Connect to manage workspace billing defaults.");
@@ -62,6 +81,29 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
     }).catch(rejected);
     return () => { current = false; };
   }, [transport, catalog, revision]);
+
+  useEffect(() => {
+    let current = true;
+    void transport.readAccount().then(result => {
+      if (current) setAccount(result);
+    }).catch(error => {
+      if (current) setSessionsError(failure(error));
+    });
+    return () => { current = false; };
+  }, [transport, sessionsRevision]);
+
+  async function revokeSession(id: string, button: HTMLButtonElement) {
+    if (revocation?.status === "pending") return;
+    setRevocation({ status: "pending", id });
+    try {
+      await transport.revoke(id);
+      if (document.activeElement === button) sessionsHeading.current?.focus();
+      setAccount(previous => previous && { ...previous, sessions: previous.sessions.filter(session => session.id !== id) });
+      setRevocation({ status: "success" });
+    } catch (error) {
+      setRevocation({ status: "failed", message: failure(error) });
+    }
+  }
 
   async function act(run: () => Promise<string>) {
     if (inFlight.current) return;
@@ -104,8 +146,8 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
     const currency = String(form.get("currency")).trim().toUpperCase();
     void act(async () => {
       const hourlyMinor = amount ? parseHourlyMinor(amount, currency, decimalSeparator()) : undefined;
-      if (amount && (currencyPlaces(currency) === undefined || hourlyMinor === undefined)) {
-        throw new Error("Enter a nonnegative rate with the correct decimal precision and a valid three-letter currency.");
+      if (amount && hourlyMinor === undefined) {
+        throw new Error("Choose a supported currency and enter a nonnegative rate with the correct decimal precision.");
       }
       const body = { kind: "workspace_rate" as const, id: workspaceId, expectedVersion: rate?.version ?? 0,
         rate: hourlyMinor === undefined ? null : { hourlyMinor, currency } };
@@ -121,31 +163,39 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
   }
 
   const exportLocal = transport.exportLocal;
+  const preferredCurrency = workspace?.preferredCurrency ?? "";
+  const rateCurrency = rate?.rate?.currency ?? preferredCurrency;
   return <div className="settings">
     <section aria-labelledby="settings-profile">
       <h2 id="settings-profile">Profile</h2>
       <p>Signed in with Google</p>
       <p className="settings-id">Account ID <span>{userId}</span></p>
-      {signOut}
     </section>
     <section aria-labelledby="settings-workspace">
       <h2 id="settings-workspace">Workspace defaults</h2>
       {workspace && <form key={workspace.version} onSubmit={saveWorkspace}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
-            <label>Time zone <input name="timeZone" defaultValue={workspace.timeZone} list="settings-zones" required maxLength={100} /></label>
-            <label>Preferred currency <input name="currency" defaultValue={workspace.preferredCurrency ?? ""} placeholder="USD" maxLength={3} /></label>
+            <label>Time zone <select name="timeZone" defaultValue={workspace.timeZone} required>
+              {valueOptions(timeZones, workspace.timeZone)}
+            </select></label>
+            <label>Preferred currency <select name="currency" defaultValue={preferredCurrency}>
+              <option value="">No preference</option>
+              {valueOptions(supportedCurrencies, preferredCurrency)}
+            </select></label>
           </div>
-          <datalist id="settings-zones">{["UTC", ...Intl.supportedValuesOf("timeZone")].map(zone => <option key={zone} value={zone} />)}</datalist>
           <button type="submit">Save workspace defaults</button>
         </fieldset>
       </form>}
-      {rate !== undefined && <form key={`${rate?.version ?? 0}:${workspace?.preferredCurrency ?? ""}`} onSubmit={saveRate}>
+      {rate !== undefined && <form key={`${rate?.version ?? 0}:${preferredCurrency}`} onSubmit={saveRate}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
             <label>Default hourly rate <input name="amount" inputMode="decimal" maxLength={24}
               defaultValue={rate?.rate ? hourlyRateDecimal(rate.rate).replace(".", decimalSeparator()) : ""} /></label>
-            <label>Rate currency <input name="currency" maxLength={3} defaultValue={rate?.rate?.currency ?? workspace?.preferredCurrency ?? ""} /></label>
+            <label>Rate currency <select name="currency" defaultValue={rateCurrency}>
+              <option value="">Select currency</option>
+              {valueOptions(supportedCurrencies, rateCurrency)}
+            </select></label>
           </div>
           <p>Used for future entries on projects without their own rate. Clear the amount to remove the default.</p>
           <button type="submit">Save hourly rate</button>
@@ -169,21 +219,39 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
       {nativeDisplay}
     </section>
     <section aria-labelledby="settings-sessions">
-      <h2 id="settings-sessions">Sessions</h2>
-      {account && <ul>
-        {account.sessions.map(session => <li key={session.id}>
-          <div><strong>{session.kind === "desktop" ? "Mac" : "Web"}{session.id === account.sessionId && " · This session"}</strong>
-            <p>Expires {new Date(session.expiresAt).toLocaleDateString()} · {session.id.slice(0, 8)}</p></div>
-          {session.id !== account.sessionId && <button type="button" disabled={busy}
+      <h2 id="settings-sessions" ref={sessionsHeading} tabIndex={-1}>Sessions</h2>
+      <ul>
+        <li>
+          <div>
+            <strong>{currentSession && (currentSession.kind === "desktop" ? "Mac · " : "Web · ")}This session</strong>
+            {currentSession && <p>{sessionDetails(currentSession)}</p>}
+          </div>
+          <div>{signOut}</div>
+        </li>
+        {account?.sessions.filter(session => session.id !== account.sessionId).map(session => <li key={session.id}>
+          <div><strong>{session.kind === "desktop" ? "Mac" : "Web"}</strong>
+            <p>{sessionDetails(session)}</p></div>
+          <button type="button" aria-disabled={revoking}
             aria-label={`Revoke ${session.kind === "desktop" ? "Mac" : "Web"} session ${session.id.slice(0, 8)}`}
-            onClick={() => void act(async () => {
-              await transport.revoke(session.id);
-              setAccount(previous => previous && { ...previous, sessions: previous.sessions.filter(row => row.id !== session.id) });
-              return "Session revoked.";
-            })}>Revoke</button>}
+            onClick={event => void revokeSession(session.id, event.currentTarget)}>
+            {revoking && revocation.id === session.id ? "Revoking…" : "Revoke"}
+          </button>
         </li>)}
-      </ul>}
-      {!account && !error && <p role="status">Loading sessions…</p>}
+      </ul>
+      <p className="settings-session-status" role="status">
+        {!account && !sessionsError && "Loading sessions…"}
+        {revoking && "Revoking session…"}
+        {revocation?.status === "success" && "Session revoked."}
+      </p>
+      {sessionsError && <div className="settings-actions">
+        <p role="alert" className="settings-feedback">{sessionsError}</p>
+        <button type="button" onClick={() => {
+          sessionsHeading.current?.focus();
+          setSessionsError("");
+          setSessionsRevision(value => value + 1);
+        }}>Reload sessions</button>
+      </div>}
+      {revocation?.status === "failed" && <p role="alert" className="settings-feedback">{revocation.message}</p>}
     </section>
     <section aria-labelledby="settings-data">
       <h2 id="settings-data">Account data</h2>
@@ -223,4 +291,8 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
       </form>
     </dialog>
   </div>;
+}
+
+function sessionDetails({ expiresAt, id }: AccountSettings["sessions"][number]) {
+  return `Expires ${new Date(expiresAt).toLocaleDateString()} · ${id.slice(0, 8)}`;
 }
