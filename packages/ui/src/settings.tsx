@@ -4,7 +4,13 @@ import { decimalSeparator, hourlyRateDecimal, parseHourlyMinor, supportedCurrenc
 import { useAppearance } from "./display-preferences";
 import "./settings.css";
 
-const timeZones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone")])];
+// Intl omits the Etc/GMT fixed-offset zones even though it accepts them.
+const fixedOffsetTimeZones = [
+  "Etc/GMT",
+  ...Array.from({ length: 12 }, (_, index) => `Etc/GMT+${index + 1}`),
+  ...Array.from({ length: 14 }, (_, index) => `Etc/GMT-${index + 1}`),
+];
+const timeZones = [...new Set(["UTC", ...Intl.supportedValuesOf("timeZone"), ...fixedOffsetTimeZones])];
 
 export interface SettingsTransport {
   readWorkspace(): Promise<WorkspaceMutationResult>;
