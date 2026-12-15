@@ -1,3 +1,4 @@
+import { Select } from "./select";
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import type { CatalogFields, CatalogRecord } from "@minuform/contracts";
 import { currencyPlaces, decimalSeparator, hourlyRateDecimal, parseHourlyMinor } from "@minuform/domain/catalog";
@@ -67,11 +68,11 @@ export function CatalogEditor({ fields, preferredCurrency, clients, busy, saveDi
       <fieldset disabled={busy}>
         {"name" in fields && <label>Name <input name="name" required maxLength={120} defaultValue={fields.name} /></label>}
         {fields.kind === "project" && <>
-          <label><span id="catalog-client-label">Client</span> <select aria-labelledby="catalog-client-label" name="client" defaultValue={fields.clientId ?? ""}>
+          <label><span id="catalog-client-label">Client</span> <Select aria-labelledby="catalog-client-label" name="client" defaultValue={fields.clientId ?? ""}>
             <option value="">No client</option>
             {clients.map(client => client.kind === "client" && (!client.archived || client.id === fields.clientId)
               && <option key={client.id} value={client.id}>{client.name}{client.archived ? " (archived)" : ""}</option>)}
-          </select></label>
+          </Select></label>
           <label>Description <textarea name="description" rows={3} maxLength={2000} defaultValue={fields.description} /></label>
           <label className="catalog-checkbox"><input type="checkbox" name="billable" defaultChecked={fields.billable} /> Billable by default</label>
         </>}

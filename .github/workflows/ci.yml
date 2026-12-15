@@ -41,6 +41,9 @@ jobs:
       - run: npm ci
       - run: npm run typecheck
       - run: npm run build
+      - run: npx tsc -p test/ui/tsconfig.json
+      - run: npx playwright install --with-deps chromium
+      - run: npm run test:ui
       - run: node --test packages/domain/test/*.test.ts
       - run: npm run db:migrate -w @minuform/server
       - name: Run PostgreSQL and HTTP integration tests

@@ -8,9 +8,11 @@
     "dev:web": "npm run dev -w @minuform/web",
     "dev:desktop": "npm run tauri -w @minuform/desktop -- dev",
     "build": "npm run build --workspaces --if-present",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:ui": "playwright test"
   },
   "devDependencies": {
+    "@playwright/test": "^1.66.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",

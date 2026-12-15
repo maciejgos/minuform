@@ -1,5 +1,7 @@
 "use client";
 
+import { Select } from "./select";
+
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CatalogFields, CatalogMutation, CatalogRecord, CatalogTransport, HourlyRate } from "@minuform/contracts";
 import { hourlyRateDecimal } from "@minuform/domain/catalog";
@@ -187,9 +189,9 @@ export function Projects({ transport, workspaceId, fixedSection }: {
     </div>
     <div className="catalog-toolbar catalog-filters">
       <input ref={searchField} type="search" aria-label={`Search ${section}s`} placeholder={`Search ${section}s…`} value={query} onChange={event => setQuery(event.target.value)} />
-      <select aria-label="Archive status" value={archived ? "archived" : "active"} onChange={event => setArchived(event.target.value === "archived")}>
+      <Select aria-label="Archive status" value={archived ? "archived" : "active"} onValueChange={value => setArchived(value === "archived")}>
         <option value="active">Active</option><option value="archived">Archived</option>
-      </select>
+      </Select>
     </div>
     {offline && <p className="catalog-meta" role="status">Showing the last synced list. Connect and sign in to make changes.</p>}
     {error && <div role="alert" className="catalog-feedback">{error} <button disabled={busy} onClick={() => setReload(value => value + 1)}>Reload list</button></div>}

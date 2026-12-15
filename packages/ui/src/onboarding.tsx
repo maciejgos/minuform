@@ -1,5 +1,7 @@
 "use client";
 
+import { Select } from "./select";
+
 import type { CatalogRecord, CatalogSnapshot, CatalogTransport, FirstProjectMutation } from "@minuform/contracts";
 import { currencyPlaces, decimalSeparator, parseHourlyMinor } from "@minuform/domain/catalog";
 import { deviceCurrency } from "@minuform/domain/device-currency";
@@ -220,11 +222,11 @@ function FirstProjectForm({ clients, preferredCurrency, transport, accountContro
             aria-describedby={invalid === "name" ? "first-project-feedback" : undefined} />
         </label>
         {clients.length > 0 && <label>Client (optional)
-          <select value={client} onChange={event => setClient(event.target.value)}>
+          <Select aria-label="Client" value={client} onValueChange={value => setClient(value)}>
             <option value="">No client</option>
             {clients.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
             <option value="new">New client</option>
-          </select>
+          </Select>
         </label>}
         {(clients.length === 0 || client === "new") && <label>{clients.length ? "New client name" : "Client name (optional)"}
           <input name="clientName" maxLength={120} required={client === "new"} />

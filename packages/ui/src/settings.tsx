@@ -1,3 +1,4 @@
+import { Select } from "./select";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import type { AccountSettings, CatalogRecord, CatalogTransport, UpdateWorkspace, Workspace, WorkspaceMutationResult } from "@minuform/contracts";
 import { decimalSeparator, hourlyRateDecimal, parseHourlyMinor, supportedCurrencies } from "@minuform/domain/catalog";
@@ -113,7 +114,8 @@ function Preferences({ section, workspaceId, userId, transport, catalog, signOut
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [confirmation, setConfirmation] = useState("");
-  const timeZoneSelect = useRef<HTMLSelectElement>(null);
+  const [deviceZoneSelection, setDeviceZoneSelection] = useState<{ version: number; value: string }>();
+  const timeZoneSelect = useRef<HTMLButtonElement>(null);
   const sessionsHeading = useRef<HTMLHeadingElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
@@ -233,17 +235,19 @@ function Preferences({ section, workspaceId, userId, transport, catalog, signOut
       {workspace && !workspaceError && <form key={workspace.version} onSubmit={saveWorkspace}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
-            <label>Time zone <select ref={timeZoneSelect} name="timeZone" defaultValue={workspace.timeZone} required>
+            <label>Time zone <Select aria-label="Time zone" ref={timeZoneSelect} name="timeZone"
+              value={deviceZoneSelection?.version === workspace.version ? deviceZoneSelection.value : workspace.timeZone}
+              onValueChange={value => setDeviceZoneSelection({ version: workspace.version, value })} required>
               {valueOptions([...new Set([...timeZones, deviceTimeZone])], workspace.timeZone)}
-            </select></label>
-            <label>Preferred currency <select name="currency" defaultValue={preferredCurrency}>
+            </Select></label>
+            <label>Preferred currency <Select aria-label="Preferred currency" name="currency" defaultValue={preferredCurrency}>
               <option value="">No preference</option>
               {valueOptions(supportedCurrencies, preferredCurrency)}
-            </select></label>
+            </Select></label>
           </div>
           <div className="settings-actions">
             {deviceTimeZone !== workspace.timeZone && <button type="button" onClick={() => {
-              if (timeZoneSelect.current) timeZoneSelect.current.value = deviceTimeZone;
+              setDeviceZoneSelection({ version: workspace.version, value: deviceTimeZone });
               timeZoneSelect.current?.focus();
             }}>Select device time zone ({deviceTimeZone})</button>}
             <button type="submit">Save workspace defaults</button>
@@ -256,10 +260,10 @@ function Preferences({ section, workspaceId, userId, transport, catalog, signOut
           <div className="settings-fields">
             <label>Default hourly rate <input name="amount" inputMode="decimal" maxLength={24}
               defaultValue={rate?.rate ? hourlyRateDecimal(rate.rate).replace(".", decimalSeparator()) : ""} /></label>
-            <label>Rate currency <select name="currency" defaultValue={rateCurrency}>
+            <label>Rate currency <Select aria-label="Rate currency" name="currency" defaultValue={rateCurrency}>
               <option value="">Select currency</option>
               {valueOptions(supportedCurrencies, rateCurrency)}
-            </select></label>
+            </Select></label>
           </div>
           <p>Used for future entries on projects without their own rate. Clear the amount to remove the default.</p>
           <button type="submit">Save hourly rate</button>
@@ -273,8 +277,7 @@ function Preferences({ section, workspaceId, userId, transport, catalog, signOut
     {section === "general" && <>
       <section aria-labelledby="settings-display">
         <h3 id="settings-display">Display</h3>
-        <label>Appearance <select value={appearance} onChange={event => {
-          const value = event.target.value;
+        <label>Appearance <Select aria-label="Appearance" value={appearance} onValueChange={value => {
           if (value === "system" || value === "light" || value === "dark") {
             try { setAppearance(value); setError(""); }
             catch { setError("Couldn’t save appearance on this device."); }
@@ -283,7 +286,7 @@ function Preferences({ section, workspaceId, userId, transport, catalog, signOut
           <option value="system">System</option>
           <option value="light">Light</option>
           <option value="dark">Dark</option>
-        </select></label>
+        </Select></label>
         {nativeDisplay}
       </section>
       <section aria-labelledby="settings-about">

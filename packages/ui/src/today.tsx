@@ -1,5 +1,7 @@
 "use client";
 
+import { Select } from "./select";
+
 import type {
   CatalogRecord, CatalogSnapshot, TimerCommand, TimerDayResult, TimerEntry,
   TimerSelection, TimerTransport,
@@ -252,7 +254,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
     return () => { mounted.current = false; };
   }, []);
   const primary = useRef<HTMLButtonElement>(null);
-  const projectControl = useRef<HTMLSelectElement>(null);
+  const projectControl = useRef<HTMLButtonElement>(null);
   const focusAfterAction = useRef<HTMLButtonElement | "primary" | undefined>(undefined);
   const selectionTrigger = useRef<HTMLButtonElement | null>(null);
 
@@ -450,20 +452,20 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
             <legend>{mode === "switch" ? "Next session" : "Session details"}</legend>
             <div className="today-selection">
             <label><span id="today-project-label">Project</span>
-              <select aria-labelledby="today-project-label" ref={projectControl} required value={selectedProject?.id ?? ""}
-                onChange={event => updateDraft({ projectId: event.target.value, taskId: null })}>
+              <Select aria-labelledby="today-project-label" ref={projectControl} required value={selectedProject?.id ?? ""}
+                onValueChange={value => updateDraft({ projectId: value, taskId: null })}>
                 <option value="">Choose a project</option>
                 {sortedChoices.map(project => <option key={project.id} value={project.id}>
                   {context(project.id, project.clientId, null)}
                 </option>)}
-              </select>
+              </Select>
             </label>
             {tasks.length > 0 && <label><span id="today-task-label">Task (optional)</span>
-              <select aria-labelledby="today-task-label" value={tasks.some(task => task.id === draft.taskId) ? draft.taskId ?? "" : ""}
-                onChange={event => updateDraft({ taskId: event.target.value || null })}>
+              <Select aria-labelledby="today-task-label" value={tasks.some(task => task.id === draft.taskId) ? draft.taskId ?? "" : ""}
+                onValueChange={value => updateDraft({ taskId: value || null })}>
                 <option value="">No task</option>
                 {tasks.map(task => <option key={task.id} value={task.id}>{task.name}</option>)}
-              </select>
+              </Select>
             </label>}
             </div>
             {!choices.length && <p className="today-muted">Create or restore a project in Projects.</p>}

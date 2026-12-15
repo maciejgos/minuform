@@ -1,0 +1,62 @@
+.mf-select { display: inline-flex; flex-direction: column; min-inline-size: 0; max-inline-size: 100%; vertical-align: middle; }
+.mf-select .mf-select-trigger {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  inline-size: 100%;
+  min-inline-size: 0;
+  min-block-size: 2.75rem;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid var(--rule);
+  border-radius: 0.5rem;
+  background: var(--canvas);
+  color: var(--text);
+  font: inherit;
+  font-weight: 400;
+  text-align: start;
+  cursor: pointer;
+}
+.mf-select-value { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.mf-select-chevron { flex: none; color: var(--muted); }
+.mf-select .mf-select-trigger:is(:hover, [data-pressed]) { background: var(--selection); }
+.mf-select .mf-select-trigger:is(:focus-visible, [data-focus-visible]) { outline: 2px solid var(--accent); outline-offset: 3px; }
+.mf-select[data-invalid] .mf-select-trigger { border-color: var(--accent); }
+.mf-select .mf-select-trigger:disabled { opacity: 0.55; cursor: default; }
+.mf-select-popover {
+  min-inline-size: var(--trigger-width);
+  max-inline-size: min(30rem, calc(100vw - 2rem));
+  max-block-size: min(22rem, var(--available-height));
+  overflow: auto;
+  border: 1px solid var(--rule);
+  border-radius: 0.75rem;
+  background: var(--canvas);
+  color: var(--text);
+  box-shadow: 0 6px 24px #00000018;
+  font: 0.875rem/1.5 system-ui, sans-serif;
+  z-index: 20;
+}
+.mf-select-list { padding: 0.3rem; outline: none; }
+.mf-select-option {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+  min-block-size: 2.5rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.4rem;
+  overflow-wrap: anywhere;
+  cursor: default;
+  outline: none;
+}
+.mf-select-option[data-selected] { font-weight: 600; }
+.mf-select-option[data-focused] { background: var(--selection); outline: 2px solid var(--accent); outline-offset: -2px; }
+.mf-select-option[data-disabled] { color: var(--muted); opacity: 0.6; }
+.mf-select-error { font-size: 0.875rem; color: var(--accent); }
+.today-form .mf-select, .settings-fields .mf-select, .first-project-content .mf-select, .entry-form .mf-select { inline-size: 100%; }
+.reports-filters .mf-select { max-inline-size: min(14rem, 75vw); }
+@media (forced-colors: active) {
+  .mf-select .mf-select-trigger, .mf-select-popover { border-color: ButtonText; }
+  .mf-select-option[data-focused] { outline-color: Highlight; }
+  .mf-select-option[data-selected] { color: Highlight; }
+}

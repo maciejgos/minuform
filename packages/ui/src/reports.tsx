@@ -1,5 +1,7 @@
 "use client";
 
+import { Select } from "./select";
+
 import type { CatalogSnapshot, TimerEntry, TimerTransport } from "@minuform/contracts";
 import {
   currentReportMonth, reportLedger, reportReadWindows, reportTrend, summarizeReport,
@@ -210,14 +212,14 @@ export function Reports({ catalog, transport, subscribe, local = false, offline 
             aria-invalid={periodError} aria-describedby={periodError ? "reports-period-error" : undefined} /></label>
           <button type="submit">Apply dates</button>
         </form>
-        <label><span id="reports-client-label">Client</span><select aria-labelledby="reports-client-label" value={clientId} onChange={event => setClient(event.target.value)}>
+        <label><span id="reports-client-label">Client</span><Select aria-labelledby="reports-client-label" value={clientId} onValueChange={value => setClient(value)}>
           <option value="">All clients</option>
           {clients.map(record => <option key={record.id} value={record.id}>{record.name}{record.archived ? " (archived)" : ""}</option>)}
-        </select></label>
-        <label><span id="reports-project-label">Project</span><select aria-labelledby="reports-project-label" value={projectId} onChange={event => setProject(event.target.value)}>
+        </Select></label>
+        <label><span id="reports-project-label">Project</span><Select aria-labelledby="reports-project-label" value={projectId} onValueChange={value => setProject(value)}>
           <option value="">All projects</option>
           {projects.map(record => <option key={record.id} value={record.id}>{record.name}{record.archived ? " (archived)" : ""}</option>)}
-        </select></label>
+        </Select></label>
       </div>}
       {exportFeedback && <p className="reports-export-feedback" role={exportFeedback.error ? "alert" : "status"}>{exportFeedback.message}</p>}
       {periodError && <p id="reports-period-error" role="alert">Choose an end date on or after the start date.</p>}
@@ -239,10 +241,10 @@ export function Reports({ catalog, transport, subscribe, local = false, offline 
           : <div className="reports-panels">
             <Trend points={points} weekly={weekly} onWeekly={setWeekly} />
             <section className="reports-panel" aria-label="Time breakdown">
-              <header><h2>By {group}</h2><label><span id="reports-group-label">Group by</span><select aria-labelledby="reports-group-label" value={group} onChange={event =>
-                setGroup(event.target.value === "client" ? "client" : "project")}>
+              <header><h2>By {group}</h2><label><span id="reports-group-label">Group by</span><Select aria-labelledby="reports-group-label" value={group} onValueChange={value =>
+                setGroup(value === "client" ? "client" : "project")}>
                 <option value="project">Project</option><option value="client">Client</option>
-              </select></label></header>
+              </Select></label></header>
               <ul className="reports-breakdown">
                 {[...(group === "client" ? report.byClient : report.byProject)]
                   .sort(([idA, a], [idB, b]) => b - a || (idA ?? "").localeCompare(idB ?? "")).map(([id, ms], index) => <li key={id ?? "standalone"}>
