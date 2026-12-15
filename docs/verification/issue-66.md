@@ -44,10 +44,11 @@ reactivate the trigger after pointer selection. The popup now portals outside
 labels, inside the closest native dialog or themed app shell (body otherwise).
 The modal and Reports interaction regressions are covered by browser tests.
 
-Final verification on Linux with Chromium:
+Final verification on Linux with Chromium, repeated after integrating main
+through `1a6f922` (24-hour entry times and the updated navigation):
 
 - `npm run typecheck` passed.
-- `npm run build` passed for web and desktop frontend. Vite reports a 675 kB
+- `npm run build` passed for web and desktop frontend. Vite reports a 674 kB
   minified main chunk (206 kB gzip) and its advisory chunk-size warning.
 - `npx tsc -p test/ui/tsconfig.json` passed.
 - `PLAYWRIGHT_CHROMIUM_EXECUTABLE=/usr/bin/chromium npm run test:ui`: 9 passed.
