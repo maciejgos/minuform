@@ -5,11 +5,12 @@ import { CatalogEditor } from "../../packages/ui/src/catalog-editor";
 import { AppShell } from "../../packages/ui/src/app-shell";
 import { DisplayAppearance } from "../../packages/ui/src/display-preferences";
 import { Settings, type SettingsTransport } from "../../packages/ui/src/settings";
+import { EntryEditor } from "../../packages/ui/src/entry-editor";
 import { Today } from "../../packages/ui/src/today";
 import "../../packages/ui/src/today.css";
 import { History } from "../../packages/ui/src/history";
 import { Reports } from "../../packages/ui/src/reports";
-import type { CatalogSnapshot, TimerTransport } from "@minuform/contracts";
+import type { CatalogSnapshot, TimerEntry, TimerTransport } from "@minuform/contracts";
 import "../../packages/ui/src/app-shell.css";
 import "../../packages/ui/src/history.css";
 import "../../packages/ui/src/reports.css";
@@ -36,11 +37,33 @@ const settings: SettingsTransport = {
   readAccount: async () => { throw new Error("Not used"); },
   exportAccount: async () => "", revoke: async () => {}, remove: async () => {},
 };
+const historicalEntry: TimerEntry = {
+  id: "historical-entry", sessionId: "historical-session", version: 1,
+  category: { projectId: "project-0", clientId: "client", taskId: "legacy-task", description: "Design review", billable: false, rate: null },
+  segments: [{ startMs: Date.UTC(2026, 0, 2, 8), endMs: Date.UTC(2026, 0, 2, 9) }], durationMs: 3600000,
+};
+const historicalCatalog: CatalogSnapshot = { ...catalog, records: [...catalog.records,
+  { id: "legacy-task", version: 1, effectiveAt: "2026-01-01T00:00:00Z", kind: "task", name: "Design", projectId: "project-0", archived: false },
+] };
+
 function App() {
   const [dialog, setDialog] = useState(false);
   const [result, setResult] = useState("");
   const [value, setValue] = useState("");
   const route = location.hash;
+  const [entrySelection, setEntrySelection] = useState<{ trigger: HTMLButtonElement; entry?: TimerEntry }>();
+  if (route === "#entry-tasks") return <main>
+    <button onClick={event => setEntrySelection({ trigger: event.currentTarget })}>Add manual entry</button>
+    <button onClick={event => setEntrySelection({ trigger: event.currentTarget, entry: historicalEntry })}>Edit historical entry</button>
+    <output aria-label="Entry command">{result}</output>
+    {entrySelection && <EntryEditor selection={entrySelection} catalog={historicalCatalog} timeZone="UTC" available
+      defaultProject={catalog.records.find(record => record.kind === "project")}
+      onClose={() => setEntrySelection(undefined)} onSaved={() => setEntrySelection(undefined)} onRecovery={() => true}
+      transport={{ ...transport, execute: async command => {
+        setResult(JSON.stringify(command));
+        return { active: null, elapsedMs: 0, recovery: null, entry: historicalEntry };
+      } }} />}
+  </main>;
   if (route.includes("settings")) return <main className="shell-main"><Settings navigationMode="hash" workspaceId="test" userId="test" transport={settings} catalog={async () => catalog} signOut={null} appVersion="test" /></main>;
   if (route === "#today") return <AppShell destination="today"><Today workspaceId="test" catalog={catalog} transport={transport} /></AppShell>;
   if (route === "#history") return <AppShell destination="history"><History catalog={catalog} workspaceId="test" transport={transport} /></AppShell>;

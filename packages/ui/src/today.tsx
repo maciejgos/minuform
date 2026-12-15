@@ -278,8 +278,6 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   const sortedChoices = compact ? [...choices].sort((a, b) =>
     (recentRank.get(a.id) ?? Infinity) - (recentRank.get(b.id) ?? Infinity)) : choices;
   const selectedProject = choices.find(project => project.id === draft?.projectId);
-  const tasks = catalog.records.filter((record): record is Extract<CatalogRecord, { kind: "task" }> => record.kind === "task" && !record.archived
-    && record.projectId === selectedProject?.id);
   const rows = useMemo(() => day && data ? entryRows(data.entries, day) : [], [day, data]);
   const tracked = rows.reduce((total, row) => total + row.elapsed, 0);
   const billable = rows.reduce((total, row) => total + (row.entry.category.billable ? row.elapsed : 0), 0);
@@ -362,7 +360,7 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
   function submitSelection(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!draft || !selectedProject || !available || sessionChanged) return;
-    const selection = { ...draft, taskId: tasks.some(task => task.id === draft.taskId) ? draft.taskId : null };
+    const selection = { ...draft, taskId: null };
     if (mode === "switch") {
       if (active && !data?.recovery) void send({ action: "switch", sessionId: active.id, expectedVersion: active.version, ...selection });
     } else if (!active) {
@@ -460,13 +458,6 @@ export function Today({ workspaceId, catalog, transport, offline = false, local 
                 </option>)}
               </Select>
             </label>
-            {tasks.length > 0 && <label><span id="today-task-label">Task (optional)</span>
-              <Select aria-labelledby="today-task-label" value={tasks.some(task => task.id === draft.taskId) ? draft.taskId ?? "" : ""}
-                onValueChange={value => updateDraft({ taskId: value || null })}>
-                <option value="">No task</option>
-                {tasks.map(task => <option key={task.id} value={task.id}>{task.name}</option>)}
-              </Select>
-            </label>}
             </div>
             {!choices.length && <p className="today-muted">Create or restore a project in Projects.</p>}
             <label>Description (optional)
