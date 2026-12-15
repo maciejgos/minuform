@@ -5,7 +5,7 @@ import { WebProjects } from "./projects";
 
 export default async function ProjectsPage() {
   const { workspaceId } = await requireOnboardedWebAccount();
-  return <AppShell destination="projects" projectsLink>
+  return <AppShell destination="projects">
     <WebProjects workspaceId={workspaceId} />
   </AppShell>;
 }

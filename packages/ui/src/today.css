@@ -277,7 +277,6 @@
   [data-destination="today"] .shell-workspace strong,
   [data-destination="today"] .shell-workspace small { display: inline; }
   [data-destination="today"] .shell-workspace small { margin-inline-start: 0.25em; }
-  [data-destination="today"] .shell-workspace .shell-projects-link { margin-inline-start: auto; }
   [data-destination="today"] .shell-workspace-action .shell-account { justify-content: flex-end; }
   [data-destination="today"] .shell-navigation a { padding-inline: 0.5rem; }
 }
