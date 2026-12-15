@@ -24,7 +24,6 @@ interface AppShellProps {
   headingDetail?: ReactNode;
   headingAction?: ReactNode;
   workspaceAction?: ReactNode;
-  projectsLink?: boolean;
   headingRef?: Ref<HTMLHeadingElement>;
 }
 
@@ -36,14 +35,9 @@ export function AppShell({
   headingAction,
   workspaceAction,
   headingRef,
-  projectsLink = false,
 }: AppShellProps) {
   const page = destinations[destination];
   const hashNavigation = navigationMode === "hash";
-  const projects = projectsLink && (
-    <a className="shell-projects-link" href={hashNavigation ? "#/projects" : destinations.projects.path}
-      aria-current={destination === "projects" ? "page" : undefined}>Projects</a>
-  );
   const workspaceControls = workspaceAction && <div className="shell-workspace-action">{workspaceAction}</div>;
 
   return (
@@ -76,7 +70,6 @@ export function AppShell({
               <span aria-hidden="true">P</span>
               <div>
                 {destination === "today" ? <><strong>Personal</strong><small>Workspace</small></> : "Personal workspace"}
-                {projects}
               </div>
               {workspaceControls}
             </div>
@@ -89,7 +82,6 @@ export function AppShell({
                 <span className="shell-profile-avatar" aria-hidden="true">P</span>
                 <span>Settings<span className="shell-profile-description">Personal workspace</span></span>
               </a>
-              {projects}
             </nav>
             {workspaceControls}
           </div>

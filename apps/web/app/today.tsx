@@ -19,7 +19,7 @@ export function WebToday({ workspaceId, accountControls, initialCatalog }: {
 
   return <FirstProjectGate transport={transport} initialCatalog={initialCatalog} accountControls={accountControls}
     onComplete={() => { focusToday.current = true; }}>
-    {catalog => <TodayEntryControls><AppShell projectsLink destination="today" headingDetail={<TodayDate timeZone={catalog.timeZone} />}
+    {catalog => <TodayEntryControls><AppShell destination="today" headingDetail={<TodayDate timeZone={catalog.timeZone} />}
       headingAction={<TodayEntryAction />}
       headingRef={element => {
       if (element && focusToday.current) {

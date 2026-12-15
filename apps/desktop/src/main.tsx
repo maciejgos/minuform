@@ -73,7 +73,7 @@ function DesktopWorkspace({ workspaceId, userId, signOut, desktopDraftScope, con
       navigationMode="hash"
       headingDetail={destination === "today" && <TodayDate timeZone={catalog.timeZone} />}
       headingAction={hasEntryAction ? <TodayEntryAction /> : controls}
-      workspaceAction={hasEntryAction ? controls : undefined} projectsLink headingRef={element => {
+      workspaceAction={hasEntryAction ? controls : undefined} headingRef={element => {
         heading.current = element;
         if (element && focusToday.current) {
           focusToday.current = false;
