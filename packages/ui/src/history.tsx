@@ -152,7 +152,9 @@ export function History({ workspaceId, catalog, transport, offline = false, subs
   const defaultProject = data?.recentProjectIds.map(id => eligible.find(record => record.id === id)).find(Boolean)
     ?? eligible.find(record => record.id === catalog.firstProjectId)
     ?? (eligible.length === 1 ? eligible[0] : undefined);
-  const formatTime = useMemo(() => new Intl.DateTimeFormat(undefined, { timeZone, hour: "numeric", minute: "2-digit" }), [timeZone]);
+  const formatTime = useMemo(() => new Intl.DateTimeFormat(undefined, {
+    timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }), [timeZone]);
   const formatOffset = useMemo(() => new Intl.DateTimeFormat("en", { timeZone, timeZoneName: "shortOffset" }), [timeZone]);
   function offset(ms: number) {
     return formatOffset.formatToParts(ms).find(part => part.type === "timeZoneName")?.value;
