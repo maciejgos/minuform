@@ -65,6 +65,7 @@ interface SettingsProps {
   transport: SettingsTransport;
   catalog: CatalogTransport;
   signOut: ReactNode;
+  appVersion: string;
   nativeDisplay?: ReactNode;
 }
 
@@ -94,7 +95,7 @@ export function Settings({ navigationMode = "path", ...props }: SettingsProps & 
   </div>;
 }
 
-function Preferences({ section, workspaceId, userId, transport, catalog, signOut, nativeDisplay }: SettingsProps & {
+function Preferences({ section, workspaceId, userId, transport, catalog, signOut, appVersion, nativeDisplay }: SettingsProps & {
   section: "general" | "workspaces" | "account";
 }) {
   const [appearance, setAppearance] = useAppearance();
@@ -269,21 +270,27 @@ function Preferences({ section, workspaceId, userId, transport, catalog, signOut
         Reload workspace defaults
       </button>}
     </section>}
-    {section === "general" && <section aria-labelledby="settings-display">
-      <h3 id="settings-display">Display</h3>
-      <label>Appearance <select value={appearance} onChange={event => {
-        const value = event.target.value;
-        if (value === "system" || value === "light" || value === "dark") {
-          try { setAppearance(value); setError(""); }
-          catch { setError("Couldn’t save appearance on this device."); }
-        }
-      }}>
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select></label>
-      {nativeDisplay}
-    </section>}
+    {section === "general" && <>
+      <section aria-labelledby="settings-display">
+        <h3 id="settings-display">Display</h3>
+        <label>Appearance <select value={appearance} onChange={event => {
+          const value = event.target.value;
+          if (value === "system" || value === "light" || value === "dark") {
+            try { setAppearance(value); setError(""); }
+            catch { setError("Couldn’t save appearance on this device."); }
+          }
+        }}>
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select></label>
+        {nativeDisplay}
+      </section>
+      <section aria-labelledby="settings-about">
+        <h3 id="settings-about">About</h3>
+        <p className="settings-id">Minuform version <span>{appVersion}</span></p>
+      </section>
+    </>}
     {section === "account" && <>
       <section aria-labelledby="settings-profile">
         <h3 id="settings-profile">Profile</h3>
