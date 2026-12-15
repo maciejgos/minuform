@@ -40,5 +40,5 @@ export function DesktopSettings({ workspaceId, userId, signOut }: { workspaceId:
     };
   }, [workspaceId]);
   return <Settings workspaceId={workspaceId} userId={userId} transport={transport} catalog={catalog}
-    signOut={signOut} appVersion={version} nativeDisplay={<MenuBarPreference />} />;
+    signOut={signOut} appVersion={version} navigationMode="hash" nativeDisplay={<MenuBarPreference />} />;
 }

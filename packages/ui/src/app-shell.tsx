@@ -84,10 +84,10 @@ export function AppShell({
         ) : (
           <div className="shell-web-footer">
             <nav aria-label="Workspace">
-              <a className="shell-profile-link" href={destinations.settings.path} aria-label="Personal workspace settings"
+              <a className="shell-profile-link" href={destinations.settings.path} aria-label="Settings"
                 aria-current={destination === "settings" ? "page" : undefined}>
                 <span className="shell-profile-avatar" aria-hidden="true">P</span>
-                <span>Personal<span className="shell-profile-description">Workspace</span></span>
+                <span>Settings<span className="shell-profile-description">Personal workspace</span></span>
               </a>
               {projects}
             </nav>

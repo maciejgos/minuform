@@ -20,7 +20,13 @@ function formatRate(rate: HourlyRate) {
   return `${parts.map(part => part.type === "fraction" ? fractionFormat.format(Number(fraction)) : part.value).join("")}/h`;
 }
 
-export function Projects({ transport, workspaceId }: { transport: CatalogTransport; workspaceId: string }) {
+type CatalogSection = "project" | "client";
+
+export function Projects({ transport, workspaceId, fixedSection }: {
+  transport: CatalogTransport;
+  workspaceId: string;
+  fixedSection?: CatalogSection;
+}) {
   const [records, setRecords] = useState<CatalogRecord[]>();
   const [preferredCurrency, setPreferredCurrency] = useState<string>();
   const [offline, setOffline] = useState(false);
@@ -30,7 +36,8 @@ export function Projects({ transport, workspaceId }: { transport: CatalogTranspo
   const [message, setMessage] = useState("");
   const [reload, setReload] = useState(0);
   const [query, setQuery] = useState("");
-  const [section, setSection] = useState<"project" | "client">("project");
+  const [selectedSection, setSection] = useState<CatalogSection>("project");
+  const section = fixedSection ?? selectedSection;
   const [archived, setArchived] = useState(false);
   const [editor, setEditor] = useState<Editor>();
   const [createConflict, setCreateConflict] = useState<{ clear: () => Promise<void> }>();
@@ -69,7 +76,7 @@ export function Projects({ transport, workspaceId }: { transport: CatalogTranspo
       }
     }).catch(() => {
       if (!disposed && !inFlight.current && generation === writeGeneration.current) {
-        setError("Couldn’t load Projects. Check your connection and try again.");
+        setError("Couldn’t load the list. Check your connection and try again.");
       }
     });
     return () => { disposed = true; };
@@ -168,12 +175,12 @@ export function Projects({ transport, workspaceId }: { transport: CatalogTranspo
     </div>;
   }
 
-  return <section className="catalog" aria-label="Manage projects and clients">
+  return <section className="catalog" aria-label={fixedSection ? `Manage ${fixedSection}s` : "Manage projects and clients"}>
     <div className="catalog-toolbar">
-      <div className="catalog-switch" role="group" aria-label="Manage">
+      {!fixedSection && <div className="catalog-switch" role="group" aria-label="Manage">
         <button aria-pressed={section === "project"} onClick={() => setSection("project")}>Projects</button>
         <button aria-pressed={section === "client"} onClick={() => setSection("client")}>Clients</button>
-      </div>
+      </div>}
       <button disabled={readOnly} className="catalog-primary" onClick={event => open(event.currentTarget, section === "project" ? newProject : newClient)}>
         {section === "project" ? "New project" : "New client"}
       </button>
@@ -221,7 +228,7 @@ export function Projects({ transport, workspaceId }: { transport: CatalogTranspo
         </li>;
       })}
     </ul>}
-    {section === "project" && records && <div className="catalog-default">
+    {!fixedSection && section === "project" && records && <div className="catalog-default">
       <span className="catalog-meta">Workspace rate {workspaceRate?.rate ? formatRate(workspaceRate.rate) : "not set"}</span>
       <button disabled={readOnly} onClick={event => open(event.currentTarget, workspaceRate ?? { kind: "workspace_rate", rate: null }, workspaceRate)}>Edit workspace rate</button>
     </div>}
