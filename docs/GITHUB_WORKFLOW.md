@@ -18,7 +18,9 @@ Use the live issue and delivery evidence to choose the transition. Review approv
 
 Implement in a dedicated issue worktree. Reuse the issue's worktree for follow-up changes. Start a new worktree at the current remote default branch with a detached HEAD, or at the existing issue branch if it contains prior work. For delivery, create or reuse the short-lived `codex/mf-NN-short-title` branch in the issue worktree. Include the actual GitHub issue number in commits and link the PR with `Closes #N`. Use the PR to land the work on the default branch. After merge, remove the issue worktree and delete the feature branch when they are no longer needed.
 
-See [Deliver tracked work](../WORKFLOW.md#deliver-tracked-work) for acceptance evidence, PR delivery, and post-merge dependency checks.
+When asked to deliver, check off acceptance criteria supported by evidence and include verification results and any gaps in the draft PR. Merge when authorized and required checks and reviews pass.
+
+After merge, verify the issue closed as completed with the verified label and the card moved to Done. Check linked dependencies and open blocked issues. Move unstarted issues to Ready once their prerequisites have landed and their remaining blockers are resolved. Verify both issue and board updates.
 
 ## Update and verify
 
