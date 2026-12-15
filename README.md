@@ -110,7 +110,7 @@ Backend, persistence, synchronization, deployment, and other implementation deta
 
 This roadmap expresses intent rather than release commitments.
 
-The [product backlog](docs/PRODUCT_BACKLOG.md) tracks release slices, dependencies, acceptance criteria, and the corresponding GitHub issues.
+Use [GitHub Issues](https://github.com/maciejgos/minuform/issues) to find tickets, dependencies, and acceptance criteria. The [MVP board](https://github.com/users/maciejgos/projects/14/views/1) tracks ticket status.
 
 ## Design philosophy
 

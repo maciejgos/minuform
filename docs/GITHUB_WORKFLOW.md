@@ -1,6 +1,6 @@
 # Minuform GitHub workflow
 
-The [Minuform - MVP board](https://github.com/users/maciejgos/projects/14/views/1) tracks issues from `maciejgos/minuform`. When a skill changes a ticket’s workflow status, apply the matching issue label and board column.
+The [Minuform - MVP board](https://github.com/users/maciejgos/projects/14/views/1) tracks issues from `maciejgos/minuform`. When you change a ticket’s workflow status, apply the matching issue label and board column.
 
 | Issue label | Project Status |
 | --- | --- |
@@ -18,7 +18,7 @@ Use the live issue and delivery evidence to choose the transition. Review approv
 
 Implement in a dedicated issue worktree. Reuse the issue's worktree for follow-up changes. Start a new worktree at the current remote default branch with a detached HEAD, or at the existing issue branch if it contains prior work. For delivery, create or reuse the short-lived `codex/mf-NN-short-title` branch in the issue worktree. Include the actual GitHub issue number in commits and link the PR with `Closes #N`. Use the PR to land the work on the default branch. After merge, remove the issue worktree and delete the feature branch when they are no longer needed.
 
-Use `$minuform-shipyard` to record acceptance evidence, deliver the PR, and reconcile dependent tickets after merge.
+See [Deliver tracked work](../WORKFLOW.md#deliver-tracked-work) for acceptance evidence, PR delivery, and post-merge dependency checks.
 
 ## Update and verify
 
