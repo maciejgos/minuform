@@ -2,6 +2,7 @@
 
 import { Settings, type SettingsTransport } from "@minuform/ui/settings";
 import { useMemo, type ReactNode } from "react";
+import { version } from "../../../../package.json";
 import { useWebCatalog } from "../projects/projects";
 
 async function request(path: string, init?: RequestInit) {
@@ -47,5 +48,5 @@ export function WebSettings({ workspaceId, userId, signOut }: { workspaceId: str
       },
     };
   }, [workspaceId, userId]);
-  return <Settings workspaceId={workspaceId} userId={userId} transport={transport} catalog={catalog} signOut={signOut} />;
+  return <Settings workspaceId={workspaceId} userId={userId} transport={transport} catalog={catalog} signOut={signOut} appVersion={version} />;
 }
