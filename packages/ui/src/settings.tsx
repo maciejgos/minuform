@@ -37,12 +37,13 @@ function valueOptions(values: readonly string[], savedValue: string) {
   return choices.map(value => <option key={value} value={value}>{value}</option>);
 }
 
-export function Settings({ workspaceId, userId, transport, catalog, signOut, nativeDisplay }: {
+export function Settings({ workspaceId, userId, transport, catalog, signOut, appVersion, nativeDisplay }: {
   workspaceId: string;
   userId: string;
   transport: SettingsTransport;
   catalog: CatalogTransport;
   signOut: ReactNode;
+  appVersion: string;
   nativeDisplay?: ReactNode;
 }) {
   const [appearance, setAppearance] = useAppearance();
@@ -270,6 +271,10 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
           deleteDialog.current?.showModal();
         }} disabled={busy || !account}>Delete account</button>
       </div>
+    </section>
+    <section aria-labelledby="settings-about">
+      <h2 id="settings-about">About</h2>
+      <p className="settings-id">Minuform version <span>{appVersion}</span></p>
     </section>
     <p role="status">{message}</p>
     {error && <div role="alert" className="settings-feedback">{error} <button type="button" disabled={busy} onClick={() => {
