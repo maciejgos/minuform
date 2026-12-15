@@ -238,12 +238,11 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   const canReprice = isBillable && validInterval && category && historicalRate !== undefined && !sameRate(savedRate, historicalRate);
   const repricing = !!(canReprice && repricePreview && repricePreview.projectId === projectId &&
     repricePreview.startMs === startMs && sameRate(repricePreview.rate, historicalRate));
+  const billingRate = repricing ? historicalRate : savedRate;
+  const billableAmount = durationMs !== undefined && billingRate
+    ? allocateMinorUnits([durationMs], billingRate.hourlyMinor)[0] : undefined;
   function describeRate(rate: TimerEntry["category"]["rate"]) {
-    if (!rate) return "Unrated";
-    const hourly = formatMinorUnits(BigInt(rate.hourlyMinor), rate.currency);
-    if (durationMs === undefined) return `${hourly}/h`;
-    const [amount] = allocateMinorUnits([durationMs], rate.hourlyMinor);
-    return `${hourly}/h · ${formatMinorUnits(amount, rate.currency)}`;
+    return rate ? `${formatMinorUnits(BigInt(rate.hourlyMinor), rate.currency)}/h` : "Unrated";
   }
   const readOnly = !!entry?.finalized;
   const projectAtStart = historical.get(projectId);
@@ -335,13 +334,15 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   }}>
     <header className="entry-panel-header">
       <h2 id="entry-editor-title">{title}</h2>
-      <p className="today-muted">{timeZone}{readOnly ? " · Finalized" : ""}</p>
+      <p className="today-muted">Workspace time · {timeZone}{readOnly ? " · Finalized" : ""}</p>
+      {!recovering && timeZone !== Intl.DateTimeFormat().resolvedOptions().timeZone &&
+        <p className="today-muted">Change the time zone in Settings → Workspace defaults.</p>}
     </header>
     <form className="today-form entry-form" aria-busy={pending} onSubmit={submit}>
       <fieldset disabled={draftDisabled}>
         <div className="entry-times">
-          <EntryTimeInput label="Start" precise={recovering} value={start} choices={startChoices} error={readOnly ? undefined : startError} onChange={setStart} />
-          <EntryTimeInput label="End" precise={recovering} value={end} choices={endChoices} error={readOnly ? undefined : endError} onChange={setEnd} />
+          <EntryTimeInput label="Start" precise={recovering || !!entry} value={start} choices={startChoices} error={readOnly ? undefined : startError} onChange={setStart} />
+          <EntryTimeInput label="End" precise={recovering || !!entry} value={end} choices={endChoices} error={readOnly ? undefined : endError} onChange={setEnd} />
         </div>
         <label>Project
           <select required value={projectId} aria-invalid={!!projectError || undefined}
@@ -372,7 +373,9 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
       </fieldset>
       <p className="entry-duration">Duration <strong>{durationMs === undefined ? "—"
         : `${Math.floor(durationMs / 3_600_000)}h ${Math.floor(durationMs / 60_000) % 60}m${durationMs % 60_000 >= 1000 ? ` ${Math.floor(durationMs / 1000) % 60}s` : ""}`}</strong></p>
-      {isBillable && category && <p className="entry-duration">{entry ? "Saved rate" : "Rate"} <strong>{describeRate(savedRate)}</strong></p>}
+      {isBillable && category && <p className="entry-duration">{entry && !repricing ? "Saved rate" : "Rate"} <strong>{describeRate(billingRate ?? null)}</strong></p>}
+      {isBillable && billingRate && billableAmount !== undefined && <p className="entry-duration">
+        Billable amount <strong>{formatMinorUnits(billableAmount, billingRate.currency)}</strong></p>}
       {canReprice && !readOnly && <label className="entry-billable">
         <input type="checkbox" checked={repricing} disabled={draftDisabled || !!current}
           onChange={event => setRepricePreview(event.target.checked && startMs !== undefined

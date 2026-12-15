@@ -58,6 +58,7 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
   const [busy, setBusy] = useState(false);
   const [revision, setRevision] = useState(0);
   const [confirmation, setConfirmation] = useState("");
+  const timeZoneSelect = useRef<HTMLSelectElement>(null);
   const sessionsHeading = useRef<HTMLHeadingElement>(null);
   const deleteDialog = useRef<HTMLDialogElement>(null);
   const deleteButton = useRef<HTMLButtonElement>(null);
@@ -162,6 +163,7 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
     });
   }
 
+  const deviceTimeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   const exportLocal = transport.exportLocal;
   const preferredCurrency = workspace?.preferredCurrency ?? "";
   const rateCurrency = rate?.rate?.currency ?? preferredCurrency;
@@ -176,14 +178,18 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
       {workspace && <form key={workspace.version} onSubmit={saveWorkspace}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
-            <label>Time zone <select name="timeZone" defaultValue={workspace.timeZone} required>
-              {valueOptions(timeZones, workspace.timeZone)}
+            <label>Time zone <select ref={timeZoneSelect} name="timeZone" defaultValue={workspace.timeZone} required>
+              {valueOptions([...new Set([...timeZones, deviceTimeZone])], workspace.timeZone)}
             </select></label>
             <label>Preferred currency <select name="currency" defaultValue={preferredCurrency}>
               <option value="">No preference</option>
               {valueOptions(supportedCurrencies, preferredCurrency)}
             </select></label>
           </div>
+          {deviceTimeZone !== workspace.timeZone && <button type="button" onClick={() => {
+            if (timeZoneSelect.current) timeZoneSelect.current.value = deviceTimeZone;
+            timeZoneSelect.current?.focus();
+          }}>Select device time zone ({deviceTimeZone})</button>}
           <button type="submit">Save workspace defaults</button>
         </fieldset>
       </form>}
