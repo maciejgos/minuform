@@ -1,0 +1,32 @@
+name: Create Minuform release milestones
+on:
+  push:
+    branches: [codex/minuform-release-milestones]
+    paths: [.github/workflows/bootstrap-release-milestones.yml]
+permissions:
+  issues: write
+jobs:
+  milestones:
+    if: github.repository == 'maciejgos/minuform'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Create missing milestones and print their numbers
+        shell: bash
+        run: |
+          set -euo pipefail
+          endpoint="repos/$GITHUB_REPOSITORY/milestones"
+          ensure() {
+            local version="$1" description="$2" found
+            found="$(gh api --paginate "$endpoint?state=all&per_page=100" --jq ".[] | select(.title == \"$version\") | .number")"
+            if [[ -z "$found" ]]; then
+              found="$(gh api --method POST "$endpoint" -f title="$version" -f description="$description" --jq .number)"
+            fi
+            printf '%s: %s\n' "$version" "$found"
+          }
+          ensure 0.1.0 "Personal-use MVP: verified tracking, billing, and CSV on web and signed macOS candidates."
+          ensure 0.2.0 "Proposed post-MVP release: project-first tracking, Apple sign-in, and opt-in product analytics."
+          ensure 0.3.0 "Proposed agent workflows: Timesheet Reviewer, Work Episodes, scoped access, and ChatGPT integration."
+          ensure 0.4.0 "Tentative exploration: voice capture and the Minuform Companion. Not a hardware ship commitment."
