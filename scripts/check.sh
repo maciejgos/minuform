@@ -2,7 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-mode=${1:-all}
+mode=${1:-javascript}
 case "$mode" in
   all|javascript|native) ;;
   *) echo "Usage: npm run check -- [javascript|native]" >&2; exit 2 ;;

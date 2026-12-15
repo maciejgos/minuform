@@ -154,8 +154,5 @@ For web deployment, macOS packaging, and release verification, see the [release 
 
 Run `npm ci` and `npx playwright install chromium` first. Use a disposable PostgreSQL database and set both `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for it. Keep local port 3000 free for the UI and HTTP integration tests.
 
-- `npm run check` runs the full gate on macOS, including Rust with embedded desktop assets.
-- `npm run check -- javascript` runs type checks, builds, domain tests, Playwright, and PostgreSQL and HTTP integration tests.
-- `npm run check -- native` builds the desktop frontend and runs the Rust check and tests on macOS.
-
-[CI](.github/workflows/ci.yml) runs the JavaScript and native gates in separate jobs.
+- `npm run check` runs type checks, builds, domain tests, Playwright, and PostgreSQL and HTTP integration tests. [CI](.github/workflows/ci.yml) uses this command.
+- For native changes, run `npm run check -- native` on macOS to build the desktop frontend and check and test Rust.
