@@ -80,7 +80,7 @@
 .settings li p { margin: 0.15rem 0 0; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; }
 .settings .settings-feedback { color: var(--accent); }
-.settings-session-status:empty { margin: 0; }
+.settings-session-status:empty, .settings-save-status:empty { margin: 0; }
 .settings dialog {
   width: min(27rem, calc(100% - 2rem));
   border: 1px solid var(--rule);

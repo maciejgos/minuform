@@ -357,7 +357,7 @@ function Preferences({ section, workspaceId, userId, transport, catalog, signOut
         </form>
       </dialog>
     </>}
-    {message && <p role="status">{message}</p>}
+    <p className="settings-save-status" role="status">{message}</p>
     {error && <p role="alert" className="settings-feedback">{error}</p>}
   </div>;
 }
