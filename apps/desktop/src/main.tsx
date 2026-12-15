@@ -26,6 +26,7 @@ function subscribeToNavigation(onChange: () => void) {
 
 function getDestination(): Destination {
   const route = window.location.hash.slice(2);
+  if (route.startsWith("settings/")) return "settings";
   return route === "history" || route === "reports" || route === "projects" || route === "settings" ? route : "today";
 }
 
@@ -52,8 +53,7 @@ function DesktopWorkspace({ workspaceId, userId, signOut, desktopDraftScope, con
     }
   }, [destination]);
 
-  if (destination === "settings") return <AppShell destination="settings" navigationMode="hash"
-    projectsLink headingRef={heading}>
+  if (destination === "settings") return <AppShell destination="settings" navigationMode="hash" headingRef={heading}>
     <DesktopSettings workspaceId={workspaceId} userId={userId} signOut={signOut} />
   </AppShell>;
 
@@ -73,7 +73,7 @@ function DesktopWorkspace({ workspaceId, userId, signOut, desktopDraftScope, con
       navigationMode="hash"
       headingDetail={destination === "today" && <TodayDate timeZone={catalog.timeZone} />}
       headingAction={hasEntryAction ? <TodayEntryAction /> : controls}
-      workspaceAction={hasEntryAction ? controls : undefined} projectsLink headingRef={element => {
+      workspaceAction={hasEntryAction ? controls : undefined} headingRef={element => {
         heading.current = element;
         if (element && focusToday.current) {
           focusToday.current = false;

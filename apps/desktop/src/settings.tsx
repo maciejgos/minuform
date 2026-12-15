@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useMenuBarElapsed } from "@minuform/ui/display-preferences";
 import { Settings, type SettingsTransport } from "@minuform/ui/settings";
 import { useMemo, useState, type ReactNode } from "react";
+import { version } from "../../../package.json";
 import { useDesktopCatalog } from "./projects";
 
 function MenuBarPreference() {
@@ -39,5 +40,5 @@ export function DesktopSettings({ workspaceId, userId, signOut }: { workspaceId:
     };
   }, [workspaceId]);
   return <Settings workspaceId={workspaceId} userId={userId} transport={transport} catalog={catalog}
-    signOut={signOut} nativeDisplay={<MenuBarPreference />} />;
+    signOut={signOut} appVersion={version} navigationMode="hash" nativeDisplay={<MenuBarPreference />} />;
 }

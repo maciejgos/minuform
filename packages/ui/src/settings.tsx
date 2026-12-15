@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from "react";
 import type { AccountSettings, CatalogRecord, CatalogTransport, UpdateWorkspace, Workspace, WorkspaceMutationResult } from "@minuform/contracts";
 import { decimalSeparator, hourlyRateDecimal, parseHourlyMinor, supportedCurrencies } from "@minuform/domain/catalog";
+import { Projects } from "./projects";
 import { useAppearance } from "./display-preferences";
+import "./projects.css";
 import "./settings.css";
 
 // Intl omits the Etc/GMT fixed-offset zones even though it accepts them.
@@ -37,13 +39,64 @@ function valueOptions(values: readonly string[], savedValue: string) {
   return choices.map(value => <option key={value} value={value}>{value}</option>);
 }
 
-export function Settings({ workspaceId, userId, transport, catalog, signOut, nativeDisplay }: {
+const sections = {
+  general: "General",
+  workspaces: "Workspaces",
+  projects: "Projects",
+  clients: "Clients",
+  account: "Account",
+} as const;
+type Section = keyof typeof sections;
+
+function subscribeToSection(onChange: () => void) {
+  window.addEventListener("hashchange", onChange);
+  return () => window.removeEventListener("hashchange", onChange);
+}
+
+function getSection(): Section {
+  const section = window.location.hash.slice(1).replace(/^\/settings\/?/, "");
+  if (section === "settings-workspace") return "workspaces";
+  return Object.hasOwn(sections, section) ? section as Section : "general";
+}
+
+interface SettingsProps {
   workspaceId: string;
   userId: string;
   transport: SettingsTransport;
   catalog: CatalogTransport;
   signOut: ReactNode;
+  appVersion: string;
   nativeDisplay?: ReactNode;
+}
+
+export function Settings({ navigationMode = "path", ...props }: SettingsProps & { navigationMode?: "path" | "hash" }) {
+  const section = useSyncExternalStore(subscribeToSection, getSection, () => "general" as const);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const previous = useRef(section);
+  useEffect(() => {
+    if (previous.current !== section) heading.current?.focus();
+    previous.current = section;
+  }, [section]);
+
+  return <div className="settings-layout">
+    <nav className="settings-nav" aria-label="Settings sections">
+      {(Object.keys(sections) as Section[]).map(item => (
+        <a key={item} href={navigationMode === "hash" ? `#/settings/${item}` : `#${item}`}
+          aria-current={section === item ? "page" : undefined}>{sections[item]}</a>
+      ))}
+    </nav>
+    <div className="settings-panel" role="region" aria-labelledby="settings-section-title">
+      <h2 id="settings-section-title" ref={heading} tabIndex={-1}>{sections[section]}</h2>
+      {section === "projects" || section === "clients"
+        ? <Projects key={section} transport={props.catalog} workspaceId={props.workspaceId}
+            fixedSection={section === "projects" ? "project" : "client"} />
+        : <Preferences key={section} section={section} {...props} />}
+    </div>
+  </div>;
+}
+
+function Preferences({ section, workspaceId, userId, transport, catalog, signOut, appVersion, nativeDisplay }: SettingsProps & {
+  section: "general" | "workspaces" | "account";
 }) {
   const [appearance, setAppearance] = useAppearance();
   const [workspace, setWorkspace] = useState<Workspace>();
@@ -53,6 +106,8 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
   const [sessionsRevision, setSessionsRevision] = useState(0);
   const [revocation, setRevocation] = useState<{ status: "pending"; id: string }
     | { status: "success" } | { status: "failed"; message: string }>();
+  const [workspaceError, setWorkspaceError] = useState("");
+  const [rateError, setRateError] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -69,21 +124,25 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
   const revoking = revocation?.status === "pending";
 
   useEffect(() => {
+    if (section !== "workspaces") return;
     let current = true;
-    const rejected = (error: unknown) => { if (current) setError(failure(error)); };
     void transport.readWorkspace().then(result => {
       if ("error" in result) throw new Error(result.error.message);
-      if (current) setWorkspace(result.workspace);
-    }).catch(rejected);
+      if (current) { setWorkspace(result.workspace); setWorkspaceError(""); }
+    }).catch(error => { if (current) setWorkspaceError(failure(error)); });
     void catalog({ method: "GET" }).then(result => {
       if ("error" in result) throw new Error(result.error.message);
       if ("offline" in result && result.offline) throw new Error("Connect to manage workspace billing defaults.");
-      if (current) setRate(result.records.find(record => record.kind === "workspace_rate") ?? null);
-    }).catch(rejected);
+      if (current) {
+        setRate(result.records.find(record => record.kind === "workspace_rate") ?? null);
+        setRateError("");
+      }
+    }).catch(error => { if (current) setRateError(failure(error)); });
     return () => { current = false; };
-  }, [transport, catalog, revision]);
+  }, [section, transport, catalog, revision]);
 
   useEffect(() => {
+    if (section !== "account") return;
     let current = true;
     void transport.readAccount().then(result => {
       if (current) setAccount(result);
@@ -91,7 +150,7 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
       if (current) setSessionsError(failure(error));
     });
     return () => { current = false; };
-  }, [transport, sessionsRevision]);
+  }, [section, transport, sessionsRevision]);
 
   async function revokeSession(id: string, button: HTMLButtonElement) {
     if (revocation?.status === "pending") return;
@@ -168,14 +227,10 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
   const preferredCurrency = workspace?.preferredCurrency ?? "";
   const rateCurrency = rate?.rate?.currency ?? preferredCurrency;
   return <div className="settings">
-    <section aria-labelledby="settings-profile">
-      <h2 id="settings-profile">Profile</h2>
-      <p>Signed in with Google</p>
-      <p className="settings-id">Account ID <span>{userId}</span></p>
-    </section>
-    <section aria-labelledby="settings-workspace">
-      <h2 id="settings-workspace">Workspace defaults</h2>
-      {workspace && <form key={workspace.version} onSubmit={saveWorkspace}>
+    {section === "workspaces" && <section aria-labelledby="settings-workspace">
+      <h3 id="settings-workspace">Personal workspace</h3>
+      {workspaceError && <p role="alert" className="settings-feedback">{workspaceError}</p>}
+      {workspace && !workspaceError && <form key={workspace.version} onSubmit={saveWorkspace}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
             <label>Time zone <select ref={timeZoneSelect} name="timeZone" defaultValue={workspace.timeZone} required>
@@ -186,14 +241,17 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
               {valueOptions(supportedCurrencies, preferredCurrency)}
             </select></label>
           </div>
-          {deviceTimeZone !== workspace.timeZone && <button type="button" onClick={() => {
-            if (timeZoneSelect.current) timeZoneSelect.current.value = deviceTimeZone;
-            timeZoneSelect.current?.focus();
-          }}>Select device time zone ({deviceTimeZone})</button>}
-          <button type="submit">Save workspace defaults</button>
+          <div className="settings-actions">
+            {deviceTimeZone !== workspace.timeZone && <button type="button" onClick={() => {
+              if (timeZoneSelect.current) timeZoneSelect.current.value = deviceTimeZone;
+              timeZoneSelect.current?.focus();
+            }}>Select device time zone ({deviceTimeZone})</button>}
+            <button type="submit">Save workspace defaults</button>
+          </div>
         </fieldset>
       </form>}
-      {rate !== undefined && <form key={`${rate?.version ?? 0}:${preferredCurrency}`} onSubmit={saveRate}>
+      {rateError && <p role="alert" className="settings-feedback">{rateError}</p>}
+      {rate !== undefined && !rateError && <form key={`${rate?.version ?? 0}:${preferredCurrency}`} onSubmit={saveRate}>
         <fieldset disabled={busy}>
           <div className="settings-fields">
             <label>Default hourly rate <input name="amount" inputMode="decimal" maxLength={24}
@@ -207,95 +265,107 @@ export function Settings({ workspaceId, userId, transport, catalog, signOut, nat
           <button type="submit">Save hourly rate</button>
         </fieldset>
       </form>}
-      {!workspace && rate === undefined && !error && <p role="status">Loading workspace defaults…</p>}
-    </section>
-    <section aria-labelledby="settings-display">
-      <h2 id="settings-display">Display</h2>
-      <label>Appearance <select value={appearance} onChange={event => {
-        const value = event.target.value;
-        if (value === "system" || value === "light" || value === "dark") {
-          try { setAppearance(value); }
-          catch { setError("Couldn’t save appearance on this device."); }
-        }
-      }}>
-        <option value="system">System</option>
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select></label>
-      {nativeDisplay}
-    </section>
-    <section aria-labelledby="settings-sessions">
-      <h2 id="settings-sessions" ref={sessionsHeading} tabIndex={-1}>Sessions</h2>
-      <ul>
-        <li>
-          <div>
-            <strong>{currentSession && (currentSession.kind === "desktop" ? "Mac · " : "Web · ")}This session</strong>
-            {currentSession && <p>{sessionDetails(currentSession)}</p>}
-          </div>
-          <div>{signOut}</div>
-        </li>
-        {account?.sessions.filter(session => session.id !== account.sessionId).map(session => <li key={session.id}>
-          <div><strong>{session.kind === "desktop" ? "Mac" : "Web"}</strong>
-            <p>{sessionDetails(session)}</p></div>
-          <button type="button" aria-disabled={revoking}
-            aria-label={`Revoke ${session.kind === "desktop" ? "Mac" : "Web"} session ${session.id.slice(0, 8)}`}
-            onClick={event => void revokeSession(session.id, event.currentTarget)}>
-            {revoking && revocation.id === session.id ? "Revoking…" : "Revoke"}
-          </button>
-        </li>)}
-      </ul>
-      <p className="settings-session-status" role="status">
-        {!account && !sessionsError && "Loading sessions…"}
-        {revoking && "Revoking session…"}
-        {revocation?.status === "success" && "Session revoked."}
-      </p>
-      {sessionsError && <div className="settings-actions">
-        <p role="alert" className="settings-feedback">{sessionsError}</p>
-        <button type="button" onClick={() => {
-          sessionsHeading.current?.focus();
-          setSessionsError("");
-          setSessionsRevision(value => value + 1);
-        }}>Reload sessions</button>
-      </div>}
-      {revocation?.status === "failed" && <p role="alert" className="settings-feedback">{revocation.message}</p>}
-    </section>
-    <section aria-labelledby="settings-data">
-      <h2 id="settings-data">Account data</h2>
-      <p>Download your synced workspace, catalog and time entries as JSON.</p>
-      <div className="settings-actions">
-        <button type="button" onClick={() => void act(transport.exportAccount)} disabled={busy || !account}>Export account data</button>
-        {exportLocal && <button type="button" onClick={() => void act(exportLocal)} disabled={busy}>Export this Mac’s journal</button>}
-        <button type="button" ref={deleteButton} onClick={() => {
-          setConfirmation("");
-          deleteDialog.current?.showModal();
-        }} disabled={busy || !account}>Delete account</button>
-      </div>
-    </section>
-    <p role="status">{message}</p>
-    {error && <div role="alert" className="settings-feedback">{error} <button type="button" disabled={busy} onClick={() => {
-      setError("");
-      setRevision(value => value + 1);
-    }}>Reload Settings</button></div>}
-    <dialog ref={deleteDialog} aria-labelledby="settings-delete-title" onClose={() => deleteButton.current?.focus()}
-      onCancel={event => { if (busy) event.preventDefault(); }}>
-      <h2 id="settings-delete-title">Delete your Minuform account?</h2>
-      <p>This permanently removes your synced data and revokes every Minuform session. Sync or export your work on every Mac first.</p>
-      <p>Local journals stay on their Macs. Backups expire according to the hosting provider’s retention policy.</p>
-      <form onSubmit={event => {
-        event.preventDefault();
-        if (confirmation === "DELETE") void act(async () => {
-          try { await transport.remove(confirmation); }
-          catch (error) { deleteDialog.current?.close(); throw error; }
-          return "Account deleted.";
-        });
-      }}>
-        <label>Type DELETE to confirm <input value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy} /></label>
+      {((!workspace && !workspaceError) || (rate === undefined && !rateError)) && <p role="status">Loading workspace defaults…</p>}
+      {(workspaceError || rateError) && <button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>
+        Reload workspace defaults
+      </button>}
+    </section>}
+    {section === "general" && <>
+      <section aria-labelledby="settings-display">
+        <h3 id="settings-display">Display</h3>
+        <label>Appearance <select value={appearance} onChange={event => {
+          const value = event.target.value;
+          if (value === "system" || value === "light" || value === "dark") {
+            try { setAppearance(value); setError(""); }
+            catch { setError("Couldn’t save appearance on this device."); }
+          }
+        }}>
+          <option value="system">System</option>
+          <option value="light">Light</option>
+          <option value="dark">Dark</option>
+        </select></label>
+        {nativeDisplay}
+      </section>
+      <section aria-labelledby="settings-about">
+        <h3 id="settings-about">About</h3>
+        <p className="settings-id">Minuform version <span>{appVersion}</span></p>
+      </section>
+    </>}
+    {section === "account" && <>
+      <section aria-labelledby="settings-profile">
+        <h3 id="settings-profile">Profile</h3>
+        <p className="settings-id">Account ID <span>{userId}</span></p>
+      </section>
+      <section aria-labelledby="settings-sessions">
+        <h3 id="settings-sessions" ref={sessionsHeading} tabIndex={-1}>Sessions</h3>
+        <ul>
+          <li>
+            <div>
+              <strong>{currentSession && (currentSession.kind === "desktop" ? "Mac · " : "Web · ")}This session</strong>
+              {currentSession && <p>{sessionDetails(currentSession)}</p>}
+            </div>
+            <div>{signOut}</div>
+          </li>
+          {account?.sessions.filter(session => session.id !== account.sessionId).map(session => <li key={session.id}>
+            <div><strong>{session.kind === "desktop" ? "Mac" : "Web"}</strong>
+              <p>{sessionDetails(session)}</p></div>
+            <button type="button" aria-disabled={revoking}
+              aria-label={`Revoke ${session.kind === "desktop" ? "Mac" : "Web"} session ${session.id.slice(0, 8)}`}
+              onClick={event => void revokeSession(session.id, event.currentTarget)}>
+              {revoking && revocation.id === session.id ? "Revoking…" : "Revoke"}
+            </button>
+          </li>)}
+        </ul>
+        <p className="settings-session-status" role="status">
+          {!account && !sessionsError && "Loading sessions…"}
+          {revoking && "Revoking session…"}
+          {revocation?.status === "success" && "Session revoked."}
+        </p>
+        {sessionsError && <div className="settings-actions">
+          <p role="alert" className="settings-feedback">{sessionsError}</p>
+          <button type="button" onClick={() => {
+            sessionsHeading.current?.focus();
+            setSessionsError("");
+            setSessionsRevision(value => value + 1);
+          }}>Reload sessions</button>
+        </div>}
+        {revocation?.status === "failed" && <p role="alert" className="settings-feedback">{revocation.message}</p>}
+      </section>
+      <section aria-labelledby="settings-data">
+        <h3 id="settings-data">Account data</h3>
+        <p>Download your synced workspace, catalog and time entries as JSON.</p>
         <div className="settings-actions">
-          <button type="button" autoFocus disabled={busy} onClick={() => deleteDialog.current?.close()}>Cancel</button>
-          <button type="submit" className="settings-danger" disabled={busy || confirmation !== "DELETE"}>Delete account</button>
+          <button type="button" onClick={() => void act(transport.exportAccount)} disabled={busy || !account}>Export account data</button>
+          {exportLocal && <button type="button" onClick={() => void act(exportLocal)} disabled={busy}>Export this Mac’s journal</button>}
+          <button type="button" ref={deleteButton} onClick={() => {
+            setConfirmation("");
+            deleteDialog.current?.showModal();
+          }} disabled={busy || !account}>Delete account</button>
         </div>
-      </form>
-    </dialog>
+      </section>
+      <dialog ref={deleteDialog} aria-labelledby="settings-delete-title" onClose={() => deleteButton.current?.focus()}
+        onCancel={event => { if (busy) event.preventDefault(); }}>
+        <h2 id="settings-delete-title">Delete your Minuform account?</h2>
+        <p>This permanently removes your synced data and revokes every Minuform session. Sync or export your work on every Mac first.</p>
+        <p>Local journals stay on their Macs. Backups expire according to the hosting provider’s retention policy.</p>
+        <form onSubmit={event => {
+          event.preventDefault();
+          if (confirmation === "DELETE") void act(async () => {
+            try { await transport.remove(confirmation); }
+            catch (error) { deleteDialog.current?.close(); throw error; }
+            return "Account deleted.";
+          });
+        }}>
+          <label>Type DELETE to confirm <input value={confirmation} onChange={event => setConfirmation(event.target.value)} disabled={busy} /></label>
+          <div className="settings-actions">
+            <button type="button" autoFocus disabled={busy} onClick={() => deleteDialog.current?.close()}>Cancel</button>
+            <button type="submit" className="settings-danger" disabled={busy || confirmation !== "DELETE"}>Delete account</button>
+          </div>
+        </form>
+      </dialog>
+    </>}
+    <p className="settings-save-status" role="status">{message}</p>
+    {error && <p role="alert" className="settings-feedback">{error}</p>}
   </div>;
 }
 
