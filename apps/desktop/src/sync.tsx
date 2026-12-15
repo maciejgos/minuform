@@ -69,7 +69,7 @@ function Version({ label, item, catalog, openSinceMs }: {
   const project = catalogName(catalog, category.projectId) ?? "Project unavailable";
   const task = catalogName(catalog, category.taskId);
   const format = new Intl.DateTimeFormat(undefined, {
-    timeZone: catalog.timeZone ?? "UTC", dateStyle: "medium", timeStyle: "medium",
+    timeZone: catalog.timeZone ?? "UTC", dateStyle: "medium", timeStyle: "medium", hourCycle: "h23",
   });
   return <div>
     <strong>{label}{item.version !== undefined && ` · Version ${item.version}`}{item.deleted && " · Deleted"}</strong>

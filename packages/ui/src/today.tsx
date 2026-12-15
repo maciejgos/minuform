@@ -80,7 +80,7 @@ function useTodayDate(timeZone: string) {
 }
 
 function formatTime(ms: number, timeZone: string) {
-  return new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", timeZone }).format(ms);
+  return new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(ms);
 }
 
 function duration(ms: number) {
