@@ -1,5 +1,7 @@
 "use client";
 
+import { Select } from "./select";
+
 import type { CatalogSnapshot, TimerDayResult, TimerEntry, TimerTransport } from "@minuform/contracts";
 import { entryLocalTime, localMonthRange, splitWorkByDate } from "@minuform/domain/local-day";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -172,27 +174,27 @@ export function History({ workspaceId, catalog, transport, offline = false, subs
       <input ref={search} type="search" aria-label="Search entries" placeholder="Search entries…"
         value={query} onChange={event => setQuery(event.target.value)} />
       <div className="history-period" role="group" aria-label="Date filter">
-        <select aria-label="Month" disabled={!month} value={monthNumber ?? ""}
-          onChange={event => setMonth(`${year}-${event.target.value}`)}>
+        <Select aria-label="Month" disabled={!month} value={monthNumber ?? ""}
+          onValueChange={value => setMonth(`${year}-${value}`)}>
           {Array.from({ length: 12 }, (_, index) => <option key={index} value={String(index + 1).padStart(2, "0")}>
             {formatMonth.format(Date.UTC(2020, index, 1))}
           </option>)}
-        </select>
-        <select aria-label="Year" disabled={!month} value={year}
-          onChange={event => setMonth(`${event.target.value}-${monthNumber}`)}>
+        </Select>
+        <Select aria-label="Year" disabled={!month} value={year}
+          onValueChange={value => setMonth(`${value}-${monthNumber}`)}>
           {Array.from({ length: Math.max(0, latestYear - 1969) }, (_, index) =>
             <option key={index} value={latestYear - index}>{latestYear - index}</option>)}
-        </select>
+        </Select>
       </div>
-      <select aria-label="Project" value={project} onChange={event => setProject(event.target.value)}>
+      <Select aria-label="Project" value={project} onValueChange={value => setProject(value)}>
         <option value="">All projects</option>
         {projects.map(record => <option key={record.id} value={record.id}>{record.name}{record.archived ? " (archived)" : ""}</option>)}
-      </select>
-      <select aria-label="Billable status" value={billing} onChange={event => setBilling(event.target.value)}>
+      </Select>
+      <Select aria-label="Billable status" value={billing} onValueChange={value => setBilling(value)}>
         <option value="">All billing states</option>
         <option value="billable">Billable</option>
         <option value="nonbillable">Non-billable</option>
-      </select>
+      </Select>
     </div>
     {entryRecovery && <button className="today-add" type="button" aria-haspopup="dialog"
       onClick={event => controls?.select({ trigger: event.currentTarget, recovery: entryRecovery })}>

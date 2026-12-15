@@ -41,3 +41,31 @@ These values come from the final gallery source. Production semantic tokens must
 - **Reports.** Use a baseline, restrained bars and a single coral highlight. Pair every chart with readable numeric values or an accessible table. Show currency with estimated value.
 - **Status and input.** Keep keyboard focus visible. Label icon actions for VoiceOver. Announce save, timer state and sync results politely. Respect reduced motion. Reserve prominent feedback for actions requiring attention.
 - **Sign-in.** Use the official Google-branded control in production. Keep the remaining sign-in surface quiet and place errors near the action.
+
+## Shared controls
+
+Use React Aria Components for composite control behavior in `packages/ui` and style
+its primitives with Quiet Editorial semantic tokens. Keep keyboard navigation,
+typeahead, focus management, touch interaction and form validation in the library.
+Use native semantic elements for simple buttons and inputs; introduce further
+shared wrappers as a flow needs them rather than rebuilding composite behavior.
+
+All single-choice dropdowns use `Select` from `@minuform/ui/select`, including
+filters, preferences, onboarding and entry/catalog editors. Its option children
+are collection data; React Aria renders the trigger and menu. Give every control
+an explicit `aria-label` or `aria-labelledby`. Use `value`/`onValueChange` for
+controlled selections, `defaultValue` for form defaults, and `name` for FormData.
+An empty string represents the existing “All”, “No preference”, or “Choose” option.
+Required fields preserve native form validation and focus the visible trigger.
+
+Triggers have a fine border, 8 px corners, a trailing chevron, visible keyboard
+focus and an ellipsis for long selected names. Menus use 12 px corners, a restrained
+shadow, neutral focus fill, a focus outline and a checkmark for the selected value.
+Long lists scroll within the available viewport. Menus escape wrapping labels and
+remain inside native dialogs and the themed app shell so selection, modal focus
+and theme inheritance work together.
+
+Run `npm run test:ui` for browser regression checks (`npx playwright install chromium`
+for the bundled browser, or set `PLAYWRIGHT_CHROMIUM_EXECUTABLE` to an installed
+Chromium executable). The isolated Vite fixture exercises shared production
+components without an account or database and is excluded from production routes.

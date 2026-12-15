@@ -18,13 +18,15 @@
     "./history": "./src/history.tsx",
     "./history.css": "./src/history.css",
     "./reports": "./src/reports.tsx",
-    "./reports.css": "./src/reports.css"
+    "./reports.css": "./src/reports.css",
+    "./select": "./src/select.tsx"
   },
   "peerDependencies": {
     "react": "^19.0.0"
   },
   "dependencies": {
+    "@minuform/contracts": "0.1.0",
     "@minuform/domain": "0.1.0",
-    "@minuform/contracts": "0.1.0"
+    "react-aria-components": "^1.23.0"
   }
 }

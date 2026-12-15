@@ -1,5 +1,7 @@
 "use client";
 
+import { Select } from "./select";
+
 import type { CatalogRecord, CatalogSnapshot, EntryCommand, TimerEntry, TimerTransport } from "@minuform/contracts";
 import { catalogAt, resolveHistoricalRate, resolveWorkCategory, sameRate } from "@minuform/domain/catalog";
 import { allocateMinorUnits } from "@minuform/domain";
@@ -58,11 +60,11 @@ function EntryTimeInput({ label, value, choices, error, precise, onChange }: {
     </div>
     {message && <p className="entry-error" id={`${id}-error`} role="status">{message}</p>}
     {choices.length > 1 && <label>{label} occurrence
-      <select value={value.choice ?? ""} required
-        onChange={event => onChange({ ...value, choice: event.target.value ? Number(event.target.value) : undefined })}>
+      <Select aria-label={`${label} occurrence`} value={value.choice ?? ""} required
+        onValueChange={choice => onChange({ ...value, choice: choice ? Number(choice) : undefined })}>
         <option value="">Choose an occurrence</option>
         {choices.map(({ ms, offset }, i) => <option key={ms} value={ms}>{i === 0 ? "First" : "Second"} occurrence (UTC{offset})</option>)}
-      </select>
+      </Select>
     </label>}
   </div>;
 }
@@ -345,24 +347,24 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
           <EntryTimeInput label="End" precise={recovering || !!entry} value={end} choices={endChoices} error={readOnly ? undefined : endError} onChange={setEnd} />
         </div>
         <label>Project
-          <select required value={projectId} aria-invalid={!!projectError || undefined}
-            aria-describedby={projectError ? "entry-project-error" : undefined} onChange={event => {
-            setProjectId(event.target.value);
+          <Select aria-label="Project" required value={projectId} aria-invalid={!!projectError || undefined}
+            aria-describedby={projectError ? "entry-project-error" : undefined} onValueChange={value => {
+            setProjectId(value);
             setTaskId("");
             setBillable(undefined);
           }}>
             <option value="">Choose a project</option>
             {projects.map(project => <option key={project.id} value={project.id}>{project.name}</option>)}
-          </select>
+          </Select>
         </label>
         {projectError && <p className="entry-error entry-assignment-error" id="entry-project-error" role="status">{projectError}</p>}
         {(tasks.length > 0 || taskId) && <label>Task (optional)
-          <select value={taskId} aria-invalid={!!taskError || undefined}
-            aria-describedby={taskError ? "entry-task-error" : undefined} onChange={event => setTaskId(event.target.value)}>
+          <Select aria-label="Task" value={taskId} aria-invalid={!!taskError || undefined}
+            aria-describedby={taskError ? "entry-task-error" : undefined} onValueChange={value => setTaskId(value)}>
             <option value="">No task</option>
             {taskId && !tasks.some(task => task.id === taskId) && <option value={taskId}>Unavailable task</option>}
             {tasks.map(task => <option key={task.id} value={task.id}>{task.name}</option>)}
-          </select>
+          </Select>
         </label>}
         {taskError && <p className="entry-error entry-assignment-error" id="entry-task-error" role="status">{taskError}</p>}
         <label>Description (optional)
