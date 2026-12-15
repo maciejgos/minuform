@@ -110,7 +110,7 @@ Backend, persistence, synchronization, deployment, and other implementation deta
 
 This roadmap expresses intent rather than release commitments.
 
-The [product backlog](docs/PRODUCT_BACKLOG.md) tracks release slices, dependencies, acceptance criteria, and the corresponding GitHub issues.
+Use [GitHub Issues](https://github.com/maciejgos/minuform/issues) to find tickets, dependencies, and acceptance criteria. The [MVP board](https://github.com/users/maciejgos/projects/14/views/1) tracks ticket status.
 
 ## Design philosophy
 
@@ -150,4 +150,9 @@ running `docker compose up`. Register
 
 For web deployment, macOS packaging, and release verification, see the [release candidate guide](docs/MF-18.md).
 
-GitHub Actions runs [CI](.github/workflows/ci.yml) on pull requests and pushes to `main`. The Linux job type-checks both apps and builds their frontends. The macOS job builds the desktop frontend and checks the Tauri binary with embedded assets.
+### Verification
+
+Run `npm ci` and `npx playwright install chromium` first. Use a disposable PostgreSQL database and set both `DATABASE_URL` and `DATABASE_URL_UNPOOLED` for it. Keep local port 3000 free for the UI and HTTP integration tests.
+
+- `npm run check` runs type checks, builds, domain tests, Playwright, and PostgreSQL and HTTP integration tests. [CI](.github/workflows/ci.yml) uses this command.
+- For native changes, run `npm run check -- native` on macOS to build the desktop frontend and check and test Rust.

@@ -215,17 +215,13 @@ export function Projects({ transport, workspaceId, fixedSection }: {
             </div>}
             {(!archived || inactive) && actions(record)}
           </div>
-          {record.kind === "project" && <details className="catalog-tasks">
+          {record.kind === "project" && tasks.length > 0 && <details className="catalog-tasks">
             <summary>Tasks ({tasks.length})</summary>
-            {tasks.length > 0 && <ul className="catalog-list">
+            <ul className="catalog-list">
               {tasks.map(task => <li className="catalog-task" key={task.id}>
                 <span>{task.name}{task.archived && <span className="catalog-meta"> · Archived</span>}</span>{actions(task)}
               </li>)}
-            </ul>}
-            {!inactive && !archived && <button disabled={readOnly} onClick={event => open(event.currentTarget, {
-              kind: "task", name: "", projectId: record.id, archived: false,
-            })}>New task</button>}
-            {!tasks.length && (inactive || archived) && <p className="catalog-meta">No tasks.</p>}
+            </ul>
           </details>}
         </li>;
       })}

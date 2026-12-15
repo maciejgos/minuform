@@ -122,7 +122,6 @@ export function useEntryRecovery(workspaceId: string, desktopDraftScope?: string
 }
 
 type Project = Extract<CatalogRecord, { kind: "project" }>;
-type Task = Extract<CatalogRecord, { kind: "task" }>;
 
 export function EntryEditor({ catalog, timeZone, selection, defaultProject, previousEnd, activeStart,
   available, transport, onClose, onSaved, onRecovery, persistDraft = false, recovering = false }: {
@@ -147,7 +146,9 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
     Math.max(initialEnd - 900_000, Math.min(initialEnd - 60_000, previousEnd ?? 0)), timeZone));
   const [end, setEnd] = useState(() => restored?.end ?? timeField(entry?.segments.at(-1)?.endMs ?? initialEnd, timeZone));
   const [projectId, setProjectId] = useState(restored?.projectId ?? entry?.category.projectId ?? defaultProject?.id ?? "");
-  const [taskId, setTaskId] = useState(restored?.taskId ?? entry?.category.taskId ?? "");
+  const [taskId, setTaskId] = useState(() => (entry || recovering)
+    ? restored?.taskId ?? entry?.category.taskId ?? ""
+    : "");
   const [description, setDescription] = useState(restored?.description ?? entry?.category.description ?? "");
   const [repricePreview, setRepricePreview] = useState(restored?.repricePreview);
   const [billable, setBillable] = useState<boolean | undefined>(restored ? restored.billable : entry?.category.billable);
@@ -225,11 +226,6 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
     const client = historical.get(project.clientId);
     return record.id === projectId || clientIsActive(client);
   });
-  const tasks = catalog.records.filter((record): record is Task => {
-    if (record.kind !== "task" || record.projectId !== projectId) return false;
-    const task = historical.get(record.id);
-    return record.id === taskId || (task?.kind === "task" && !task.archived);
-  });
   const sameAssignment = entry && projectId === entry.category.projectId && (taskId || null) === entry.category.taskId
     && startMs === entry.segments[0]?.startMs;
   const category = sameAssignment ? entry.category
@@ -248,7 +244,6 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
   }
   const readOnly = !!entry?.finalized;
   const projectAtStart = historical.get(projectId);
-  const taskAtStart = historical.get(taskId);
   const showAssignmentError = !readOnly && validInterval && !category;
   const projectError = showAssignmentError && !projects.length
     ? "No projects are available for this start time. Try a different start time."
@@ -260,12 +255,9 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
             !clientIsActive(historical.get(projectAtStart.clientId))
           ? "This project’s client was unavailable at the start time. Choose another project or a different start time."
           : undefined;
+  const historicalTask = historical.get(taskId) ?? catalog.records.find(record => record.id === taskId);
   const taskError = showAssignmentError && !projectError && taskId
-    ? taskAtStart?.kind !== "task"
-      ? "This task hadn’t been created yet. Choose another task or select No task."
-      : taskAtStart.archived
-        ? "This task was archived at the start time. Choose another task or select No task."
-        : "This task belongs to another project. Choose another task or select No task."
+    ? "The original task was unavailable at this start time. Choose a different start time or project."
     : undefined;
 
   async function save(attempt: Attempt) {
@@ -358,14 +350,7 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
           </Select>
         </label>
         {projectError && <p className="entry-error entry-assignment-error" id="entry-project-error" role="status">{projectError}</p>}
-        {(tasks.length > 0 || taskId) && <label>Task (optional)
-          <Select aria-label="Task" value={taskId} aria-invalid={!!taskError || undefined}
-            aria-describedby={taskError ? "entry-task-error" : undefined} onValueChange={value => setTaskId(value)}>
-            <option value="">No task</option>
-            {taskId && !tasks.some(task => task.id === taskId) && <option value={taskId}>Unavailable task</option>}
-            {tasks.map(task => <option key={task.id} value={task.id}>{task.name}</option>)}
-          </Select>
-        </label>}
+        {taskId && <p className="today-muted">Historical task · {historicalTask?.kind === "task" ? historicalTask.name : "Unavailable task"}</p>}
         {taskError && <p className="entry-error entry-assignment-error" id="entry-task-error" role="status">{taskError}</p>}
         <label>Description (optional)
           <textarea rows={2} maxLength={4000} value={description} onChange={event => setDescription(event.target.value)} />
