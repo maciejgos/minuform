@@ -146,9 +146,9 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
     Math.max(initialEnd - 900_000, Math.min(initialEnd - 60_000, previousEnd ?? 0)), timeZone));
   const [end, setEnd] = useState(() => restored?.end ?? timeField(entry?.segments.at(-1)?.endMs ?? initialEnd, timeZone));
   const [projectId, setProjectId] = useState(restored?.projectId ?? entry?.category.projectId ?? defaultProject?.id ?? "");
-  const taskId = recovering && restored && projectId === restored.projectId
-    ? restored.taskId
-    : entry && projectId === entry.category.projectId ? entry.category.taskId ?? "" : "";
+  const [taskId, setTaskId] = useState(() => (entry || recovering)
+    ? restored?.taskId ?? entry?.category.taskId ?? ""
+    : "");
   const [description, setDescription] = useState(restored?.description ?? entry?.category.description ?? "");
   const [repricePreview, setRepricePreview] = useState(restored?.repricePreview);
   const [billable, setBillable] = useState<boolean | undefined>(restored ? restored.billable : entry?.category.billable);
@@ -342,6 +342,7 @@ export function EntryEditor({ catalog, timeZone, selection, defaultProject, prev
           <Select aria-label="Project" required value={projectId} aria-invalid={!!projectError || undefined}
             aria-describedby={projectError ? "entry-project-error" : undefined} onValueChange={value => {
             setProjectId(value);
+            setTaskId("");
             setBillable(undefined);
           }}>
             <option value="">Choose a project</option>

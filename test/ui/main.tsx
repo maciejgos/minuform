@@ -52,7 +52,7 @@ function App() {
   const [value, setValue] = useState("");
   const route = location.hash;
   const [entrySelection, setEntrySelection] = useState<{ trigger: HTMLButtonElement; entry?: TimerEntry }>();
-  if (route === "#entry-tasks") return <main>
+  if (route === "#entry-tasks" || route === "#entry-task-conflict") return <main>
     <button onClick={event => setEntrySelection({ trigger: event.currentTarget })}>Add manual entry</button>
     <button onClick={event => setEntrySelection({ trigger: event.currentTarget, entry: historicalEntry })}>Edit historical entry</button>
     <output aria-label="Entry command">{result}</output>
@@ -61,6 +61,11 @@ function App() {
       onClose={() => setEntrySelection(undefined)} onSaved={() => setEntrySelection(undefined)} onRecovery={() => true}
       transport={{ ...transport, execute: async command => {
         setResult(JSON.stringify(command));
+        if (route === "#entry-task-conflict" && command.action === "edit_entry" && command.expectedVersion === 1) {
+          return { error: { code: "stale_version", message: "The entry has changed.", current: {
+            ...historicalEntry, version: 2, category: { ...historicalEntry.category, projectId: "project-1", taskId: null },
+          } } };
+        }
         return { active: null, elapsedMs: 0, recovery: null, entry: historicalEntry };
       } }} />}
   </main>;
