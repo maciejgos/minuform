@@ -1,9 +1,10 @@
+import { boundedText } from "./agent-body.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import type { Database } from "./database.ts";
-import { agentConfig, authorizeAgent } from "./agent-auth.ts";
+import { admit, agentConfig, authorizeAgent } from "./agent-auth.ts";
 import { operations, runOperation, type Operation } from "./agent-tools.ts";
 
 const names = Object.keys(operations) as Operation[];
@@ -15,27 +16,13 @@ type Path = "/mcp" | "/api/v1/agent";
 export function metadata(path: Path) {
   const config = agentConfig(process.env);
   if (!config) return fail(503);
-  return Response.json({ resource: config.origin + path, authorization_servers: [config.issuer],
+  return Response.json({ resource: config.origin + path, authorization_servers: [config.origin],
     bearer_methods_supported: ["header"], scopes_supported: scopes }, { headers });
 }
 
 async function bodyOf(request: Request) {
   if (request.headers.get("content-type")?.split(";")[0].trim() !== "application/json") return;
-  const reader = request.body?.getReader();
-  if (!reader) return;
-  const bytes = new Uint8Array(32768);
-  let length = 0;
-  while (true) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (length + value.length > bytes.length) {
-      await reader.cancel();
-      return;
-    }
-    bytes.set(value, length);
-    length += value.length;
-  }
-  try { return JSON.parse(new TextDecoder().decode(bytes.subarray(0, length))); } catch { return; }
+  try { return JSON.parse(await boundedText(request) ?? ""); } catch { return; }
 }
 
 export async function agentRequest(request: Request, getDatabase: () => Database, path: Path, operation?: string) {
@@ -43,11 +30,13 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     const config = agentConfig(process.env);
     if (!config) return fail(503);
     if (request.headers.has("origin") && request.headers.get("origin") !== config.origin) return fail(403);
-    const body = request.headers.has("authorization") ? await bodyOf(request) : undefined;
     const db = getDatabase();
+    if (!await admit(db, request)) return fail(429, { "Retry-After": "60" });
+    const body = request.headers.has("authorization") ? await bodyOf(request) : undefined;
     const grant = await authorizeAgent(db, config, config.origin + path, request.headers.get("authorization"));
     const challenge = 'Bearer resource_metadata="' + config.origin + '/.well-known/oauth-protected-resource' + path + '"';
-    if (typeof grant === "number") return fail(grant, grant === 401 ? { "WWW-Authenticate": challenge } :
+    const scope = operation && Object.hasOwn(operations, operation) ? operations[operation as Operation][0] : "projects:read";
+    if (typeof grant === "number") return fail(grant, grant === 401 ? { "WWW-Authenticate": challenge + ', scope="' + scope + '"' } :
       grant === 429 ? { "Retry-After": "60" } : {});
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail(400);
     const permitted = names.filter(name => grant.scopes.has(operations[name][0]));

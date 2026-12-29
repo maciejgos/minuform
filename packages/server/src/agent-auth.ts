@@ -1,43 +1,47 @@
-import { and, eq, sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Database } from "./database.ts";
-import { agentUsage, identities, workspaces } from "./schema.ts";
+import { agentGrants as grants, agentLimits, agentUsage, sessions, workspaces } from "./schema.ts";
+
+export const digest = (secret: string) => createHash("sha256").update(secret).digest("base64url");
 
 export function agentConfig(env: NodeJS.ProcessEnv) {
-  const { MINUFORM_PUBLIC_ORIGIN: origin, AGENT_ISSUER: issuer, AGENT_INTROSPECTION_URL: endpoint,
-    AGENT_INTROSPECTION_BASIC: basic, AGENT_CLIENT_ID: client } = env;
-  if (!origin || !issuer || !endpoint || !basic || !client) return;
-  if (new URL(origin).origin !== origin || !origin.startsWith("https://") ||
-    !issuer.startsWith("https://") || new URL(issuer).origin !== new URL(endpoint).origin ||
-    new URL(issuer).search || new URL(issuer).hash) return;
-  return { origin, issuer, endpoint, basic, client };
+  const { MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: client, AGENT_REDIRECT_URI: redirect } = env;
+  if (!origin || !client || !redirect || !/^[a-zA-Z0-9._-]{1,100}$/.test(client)) return;
+  const uri = new URL(redirect);
+  if (new URL(origin).origin !== origin || !origin.startsWith("https://") || uri.protocol !== "https:" ||
+      uri.username || uri.password || uri.search || uri.hash || uri.href !== redirect || /[?#]/.test(redirect)) return;
+  return { origin, client, redirect };
+}
+export type Config = NonNullable<ReturnType<typeof agentConfig>>;
+
+// Bounded cardinality. Only trust the platform's overwritten forwarded header.
+export async function admit(db: Database, request: Request) {
+  const ip = process.env.VERCEL === "1" ? request.headers.get("x-vercel-forwarded-for") : null;
+  const bucket = createHash("sha256").update(ip ?? "shared").digest().readUInt16BE();
+  const minute = sql`date_trunc('minute', now())`;
+  const [allowed] = await db.insert(agentLimits).values({ bucket, minute, calls: 1 })
+    .onConflictDoUpdate({ target: agentLimits.bucket, set: {
+      minute, calls: sql`case when ${agentLimits.minute} < ${minute} then 1 else ${agentLimits.calls} + 1 end`,
+    }, setWhere: sql`${agentLimits.minute} < ${minute} or (${agentLimits.minute} = ${minute} and ${agentLimits.calls} < 300)` })
+    .returning({ calls: agentLimits.calls });
+  return !!allowed;
 }
 
-type Config = NonNullable<ReturnType<typeof agentConfig>>;
+export const liveSession = () => and(eq(sessions.kind, "web"), isNull(sessions.revokedAt),
+  gt(sessions.expiresAt, sql`now()`), gt(sessions.accessExpiresAt, sql`now()`));
+export const registered = (config: Config) => and(eq(grants.clientId, config.client), eq(grants.redirectUri, config.redirect));
 
-// RFC 7662. The issuer must bind the federated subject and check grant revocation
-// on every introspection. Never forward desktop secrets, cookies or ID tokens.
 export async function authorizeAgent(db: Database, config: Config, resource: string, header: string | null) {
-  const token = header?.match(/^Bearer (mfa_[a-zA-Z0-9_-]{32,512})$/i)?.[1];
-  if (!token || token.length === 43) return 401;
-  const response = await fetch(config.endpoint, {
-    method: "POST", redirect: "error", cache: "no-store", signal: AbortSignal.timeout(4000),
-    headers: { Authorization: "Basic " + config.basic },
-    body: new URLSearchParams({ token, token_type_hint: "access_token" }),
-  });
-  if (!response.ok) return 503;
-  const data = await response.json();
-  const now = Date.now() / 1000;
-  if (data?.active !== true || data.iss !== config.issuer || data.aud !== resource ||
-    data.client_id !== config.client || data.token_type !== "Bearer" || data.token_use !== "access" ||
-    !Number.isSafeInteger(data.exp) || data.exp <= now ||
-    (data.nbf !== undefined && (!Number.isSafeInteger(data.nbf) || data.nbf > now)) ||
-    typeof data.scope !== "string" || typeof data.sub !== "string" || !data.sub ||
-    typeof data.google_sub !== "string" || !data.google_sub) return 401;
-
-  const [owner] = await db.select({ userId: identities.userId, workspaceId: workspaces.id })
-    .from(identities).innerJoin(workspaces, eq(identities.userId, workspaces.ownerId))
-    .where(and(eq(identities.issuer, "https://accounts.google.com"), eq(identities.subject, data.google_sub)));
-  if (!owner || owner.userId !== data.sub) return 401;
+  const token = header?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
+  if (!token) return 401;
+  const [owner] = await db.select({ userId: sessions.userId, workspaceId: workspaces.id,
+    scope: grants.scope, expiresAt: grants.expiresAt })
+    .from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
+    .innerJoin(workspaces, eq(sessions.userId, workspaces.ownerId))
+    .where(and(eq(grants.tokenHash, digest(token)), registered(config), eq(grants.resource, resource),
+      gt(grants.expiresAt, sql`now()`), liveSession()));
+  if (!owner) return 401;
   const minute = sql`date_trunc('minute', now())`;
   const [allowed] = await db.insert(agentUsage).values({ userId: owner.userId, minute, calls: 1 })
     .onConflictDoUpdate({ target: agentUsage.userId, set: {
@@ -45,5 +49,5 @@ export async function authorizeAgent(db: Database, config: Config, resource: str
     }, setWhere: sql`${agentUsage.minute} < ${minute} or (${agentUsage.minute} = ${minute} and ${agentUsage.calls} < 60)` })
     .returning({ calls: agentUsage.calls });
   if (!allowed) return 429;
-  return { ...owner, scopes: new Set<string>(data.scope.split(" ")), expires: data.exp * 1000 };
+  return { ...owner, scopes: new Set(owner.scope), expires: owner.expiresAt.getTime() };
 }
