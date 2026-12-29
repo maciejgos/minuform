@@ -18,6 +18,10 @@ if [[ "$mode" != native ]]; then
   : "${DATABASE_URL_UNPOOLED:?Set DATABASE_URL_UNPOOLED to the direct URL for that test database}"
   export DATABASE_URL DATABASE_URL_UNPOOLED
 
+  node --test scripts/release/release.test.mjs
+  if [[ "${GITHUB_ACTIONS:-}" == true || "${TEST_RELEASE_DB:-}" == true ]]; then
+    node --test scripts/release/database.test.mjs
+  fi
   npm run typecheck
   npm run build
   ./node_modules/.bin/tsc -p test/ui/tsconfig.json

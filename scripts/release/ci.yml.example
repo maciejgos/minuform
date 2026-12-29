@@ -1,0 +1,98 @@
+name: CI
+
+on:
+  pull_request:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  javascript:
+    name: TypeScript and frontend builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: minuform
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:minuform@127.0.0.1:5432/postgres
+      DATABASE_URL_UNPOOLED: postgresql://postgres:minuform@127.0.0.1:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: npm run check
+
+  production:
+    needs: javascript
+    if: >-
+      github.repository == 'maciejgos/minuform' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      vars.MINUFORM_RELEASES == 'armed'
+    environment: production
+    concurrency:
+      group: minuform-production
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      CUTOVER: ${{ vars.MINUFORM_CUTOVER }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Install pinned dependencies without lifecycle scripts
+        run: |
+          npm ci --ignore-scripts --no-audit
+          cd "$RUNNER_TEMP"
+          curl -fsS --max-time 90 https://registry.npmjs.org/@vercel/vc-native-linux-x64/-/vc-native-linux-x64-69.10.0.tgz -o cli.tgz
+          echo "7d7ea411941aaef8ed44e1bfabbbf98ad8261bbe81c116d446ace4a413aa70c7  cli.tgz" | sha256sum -c
+          tar xzf cli.tgz --strip-components=2 package/bin/vercel
+          chmod +x vercel
+      - name: Verify cutover and capture current production
+        id: baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
+        run: node scripts/release/release.mjs prepare >> "$GITHUB_OUTPUT"
+      - name: Verify target and expand approved schema
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          DATABASE_CA_CERT: ${{ secrets.DATABASE_CA_CERT }}
+          DB_REF: ${{ secrets.DB_REF }}
+          DB_SYSTEM_ID: ${{ secrets.DB_SYSTEM_ID }}
+          RESTORE_RECEIPT: ${{ secrets.RESTORE_RECEIPT }}
+        run: node scripts/release/migrate.mjs
+      - name: Stage, probe, promote and verify or roll back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ steps.baseline.outputs.previous }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
+        run: node scripts/release/release.mjs ship
