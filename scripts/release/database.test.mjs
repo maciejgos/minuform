@@ -13,7 +13,18 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
   await admin.connect();
   url.pathname = "/" + name;
   const db = new pg.Client({ connectionString: url.href });
+  let createdAnon = false;
+  let createdParent = false;
+  const parent = name + "_parent";
   try {
+    const { rowCount } = await admin.query("SELECT 1 FROM pg_roles WHERE rolname='anon'");
+    if (!rowCount) {
+      await admin.query("CREATE ROLE anon");
+      createdAnon = true;
+    }
+    await admin.query("CREATE ROLE " + parent);
+    createdParent = true;
+    await admin.query(`GRANT ${parent} TO anon WITH INHERIT TRUE`);
     await admin.query("CREATE DATABASE " + name);
     try {
       await db.connect();
@@ -43,9 +54,6 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
       assert.equal((await db.query("SELECT to_regclass('agent_usage') AS t")).rows[0].t,null);
       await db.query("DROP TABLE agent_limits");
       await db.query(`
-        DO $$ BEGIN
-          IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname='anon') THEN CREATE ROLE anon; END IF;
-        END $$;
         GRANT SELECT ON public.users TO anon;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT ON TABLES TO anon;
       `);
@@ -61,6 +69,9 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
       await db.query("GRANT INSERT ON agent_usage TO anon");
       await assert.rejects(expand(db,target,approve));
       await db.query("REVOKE INSERT ON agent_usage FROM anon");
+      await db.query("GRANT SELECT ON agent_grants TO " + parent);
+      await assert.rejects(expand(db,target,approve));
+      await db.query("REVOKE SELECT ON agent_grants FROM " + parent);
       await db.query("ALTER TABLE agent_limits RENAME COLUMN calls TO unexpected");
       await assert.rejects(expand(db,target,approve));
       await db.query("ALTER TABLE agent_limits RENAME COLUMN unexpected TO calls");
@@ -70,5 +81,10 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
       await db.end();
       await admin.query("DROP DATABASE " + name);
     }
-  } finally { await admin.end(); }
+  } finally {
+    try {
+      if (createdParent) await admin.query("DROP ROLE " + parent);
+      if (createdAnon) await admin.query("DROP ROLE anon");
+    } finally { await admin.end(); }
+  }
 });

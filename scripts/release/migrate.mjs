@@ -119,7 +119,7 @@ export async function expand(client, target, beforeWrite) {
       WHERE c.relnamespace='public'::regnamespace
         AND c.relname IN ('agent_grants','agent_limits','agent_usage')
         AND r.rolname IN ('anon','authenticated','service_role')
-        AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
           OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
       UNION ALL
       SELECT 1 FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
