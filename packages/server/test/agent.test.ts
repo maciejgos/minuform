@@ -10,11 +10,29 @@ import { agentGrants, agentUsage, users, workspaces } from "../src/schema.ts";
 import { issuerRequest, discovery } from "../src/agent-issuer.ts";
 import { digest } from "../src/agent-auth.ts";
 
+test("production release disables every agent endpoint before database access", async () => {
+  const origin = "https://synthetic.example";
+  Object.assign(process.env, { NODE_ENV: "production", MINUFORM_PUBLIC_ORIGIN: origin,
+    AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: "https://client.example/callback" });
+  let attempts = 0;
+  const unavailable = () => { attempts++; throw new Error("unexpected database access"); };
+  assert.equal(discovery().status, 503);
+  for (const path of ["/mcp", "/api/v1/agent"] as const) {
+    assert.equal(metadata(path).status, 503);
+    const request = new Request(origin + path, { method: "POST" });
+    assert.equal((await agentRequest(request, unavailable, path, "list_trackable_projects")).status, 503);
+  }
+  for (const endpoint of ["authorize", "token", "revoke"]) {
+    assert.equal((await issuerRequest(new Request(origin + "/oauth/" + endpoint), unavailable, endpoint)).status, 503);
+  }
+  assert.equal(attempts, 0);
+});
+
 test("agent REST and stateless MCP share live scoped authorization and a read-only boundary", async t => {
   const origin = "https://synthetic.example";
   const redirect = "https://client.example/callback";
   const forwarded = { "x-vercel-forwarded-for": randomUUID() };
-  Object.assign(process.env, { VERCEL: "1", MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: redirect });
+  Object.assign(process.env, { NODE_ENV: "test", VERCEL: "1", MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: redirect });
   const { db, close } = connectDatabase(process.env.DATABASE_URL!);
   const auth = authService(db);
   const accounts: { userId: string; workspaceId: string }[] = [];
@@ -39,7 +57,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
     name: "=1+1", archived: false, description: "private", billable: false, rate: null, clientId: null, expectedVersion: 0 });
   const post = (endpoint: string, fields: Record<string, string>, secret?: string, from = origin) =>
     issuerRequest(new Request(origin + "/oauth/" + endpoint, { method: "POST", headers: { ...forwarded, origin: from },
-      body: new URLSearchParams(fields) }), db, endpoint, secret);
+      body: new URLSearchParams(fields) }), () => db, endpoint, secret);
   const full = "projects:read entries:propose reports:read csv:read entries:read timer:read clients:read";
   async function codeFor(account: typeof a, path = "/mcp", scope = "projects:read") {
     const code_verifier = randomSecret(), state = randomSecret();
@@ -47,7 +65,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
     const query = new URLSearchParams({ ...client, response_type: "code", state, scope,
       code_challenge: digest(code_verifier), code_challenge_method: "S256" });
     const page = () => new Request(origin + "/oauth/authorize?" + query, { headers: forwarded });
-    const consentPage = await issuerRequest(page(), db, "authorize", account.secret);
+    const consentPage = await issuerRequest(page(), () => db, "authorize", account.secret);
     assert.equal(consentPage.status, 200);
     const consent = (await consentPage.text()).match(/name="consent" value="([^"]+)"/)?.[1];
     assert.ok(consent);
@@ -74,12 +92,12 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
   const params = { client_id: "test", redirect_uri: redirect, resource: origin + "/mcp", response_type: "code",
     state: randomSecret(), scope: "projects:read", code_challenge: digest(randomSecret()), code_challenge_method: "S256" };
   const begin = (args: Record<string, string>) => new Request(origin + "/oauth/authorize?" + new URLSearchParams(args), { headers: forwarded });
-  assert.equal((await issuerRequest(begin(params), db, "authorize")).status, 401);
+  assert.equal((await issuerRequest(begin(params), () => db, "authorize")).status, 401);
   for (const change of [{ code_challenge_method: "plain" }, { code_challenge: "" }, { client_id: "other" },
     { redirect_uri: redirect + "/other" }, { resource: "https://other.example/mcp" }, { scope: "entries:write" }]) {
-    assert.equal((await issuerRequest(begin({ ...params, ...change }), db, "authorize", a.secret)).status, 400);
+    assert.equal((await issuerRequest(begin({ ...params, ...change }), () => db, "authorize", a.secret)).status, 400);
   }
-  const denied = await issuerRequest(begin(params), db, "authorize", a.secret);
+  const denied = await issuerRequest(begin(params), () => db, "authorize", a.secret);
   const handle = (await denied.text()).match(/name="consent" value="([^"]+)"/)?.[1];
   assert.ok(handle);
   const refusal = await post("authorize", { consent: handle, decision: "deny" }, a.secret);

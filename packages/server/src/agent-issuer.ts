@@ -141,10 +141,11 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
   });
 }
 
-export async function issuerRequest(request: Request, db: Database, endpoint: string, webSecret?: string) {
+export async function issuerRequest(request: Request, getDatabase: () => Database, endpoint: string, webSecret?: string) {
   try {
     const config = agentConfig(process.env);
     if (!config) return error(503, "temporarily_unavailable");
+    const db = getDatabase();
     if (!await admit(db, request)) return error(429, "temporarily_unavailable");
     if (request.headers.has("authorization")) return error(400, "invalid_client");
     const get = request.method === "GET";

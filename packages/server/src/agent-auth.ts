@@ -6,6 +6,9 @@ import { agentGrants as grants, agentLimits, agentUsage, sessions, workspaces } 
 export const digest = (secret: string) => createHash("sha256").update(secret).digest("base64url");
 
 export function agentConfig(env: NodeJS.ProcessEnv) {
+  // MF-21 ships dormant. Next.js fixes NODE_ENV at build time, so deployed
+  // builds stay disabled even if a client registration is already present.
+  if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") return;
   const { MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: client, AGENT_REDIRECT_URI: redirect } = env;
   if (!origin || !client || !redirect || !/^[a-zA-Z0-9._-]{1,100}$/.test(client)) return;
   const uri = new URL(redirect);
