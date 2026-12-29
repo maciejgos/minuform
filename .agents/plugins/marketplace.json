@@ -1,0 +1,12 @@
+{
+  "name": "minuform-local",
+  "interface": { "displayName": "Minuform Private Testing" },
+  "plugins": [
+    {
+      "name": "minuform",
+      "source": { "source": "local", "path": "./plugins/minuform" },
+      "policy": { "installation": "AVAILABLE", "authentication": "ON_INSTALL" },
+      "category": "Productivity"
+    }
+  ]
+}
