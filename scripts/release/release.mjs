@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { randomBytes } from "node:crypto";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const team = "team_duwVpWnYUlmh7w1NN7zw1gE1";
@@ -56,11 +56,25 @@ async function deployment(key) {
   return d;
 }
 
-async function smoke(host, headers) {
-  const spec = await request(`https://${host}/api/v1/openapi`, headers);
+export async function smoke(host, headers, protocol = "https") {
+  const spec = await request(`${protocol}://${host}/api/v1/openapi`, headers);
   guard((await spec.json()).info.title === "Minuform API");
-  const page = await request(`https://${host}/sign-in`, headers);
+  // A well-formed but random desktop credential exercises the session/workspace
+  // query without an account. An absent credential would bypass the database.
+  const catalog = await fetch(`${protocol}://${host}/api/v1/workspaces/00000000-0000-4000-8000-000000000000/catalog`, {
+    headers: { ...headers, Authorization: "Bearer " + randomBytes(32).toString("base64url") },
+    redirect: "error", signal: AbortSignal.timeout(8000),
+  });
+  guard(catalog.status === 401 && (await catalog.json()).error.code === "unauthenticated");
+  const page = await request(`${protocol}://${host}/sign-in`, headers);
   guard(page.headers.get("content-type")?.includes("text/html") && (await page.text()).includes("<form"));
+}
+
+async function idle() {
+  const state = await api(`/v9/projects/${project}?rollbackInfo=true`);
+  guard(state.id === project && state.accountId === team && "lastAliasRequest" in state);
+  return state.lastAliasRequest === null ||
+    ["succeeded", "failed", "skipped"].includes(state.lastAliasRequest.jobStatus);
 }
 
 async function preflight() {
@@ -72,6 +86,7 @@ async function preflight() {
   guard(!p.rootDirectory || p.rootDirectory === "apps/web");
   const config = JSON.parse(readFileSync(join(p.rootDirectory || ".", "vercel.json"), "utf8"));
   guard(config.git.deploymentEnabled.main === false);
+  guard(await idle());
   const previous = await deployment(await live());
   await smoke(domain);
   guard(await live() === previous.id);
@@ -95,15 +110,16 @@ function stage(previous) {
 }
 
 async function waitFor(id) {
-  for (let i = 0; i < 15; i++) {
-    if (await live() === id) return;
+  const until = Date.now() + 190000;
+  while (Date.now() < until) {
+    if (await idle() && await live() === id) return;
     await sleep(2000);
   }
   throw new Error("Unconfirmed domain");
 }
 
 const provider = {
-  current, preflight, live, deployment, stage, waitFor,
+  current, preflight, live, deployment, stage, waitFor, sleep, idle,
   probe: host => smoke(host, { "x-vercel-protection-bypass": env.VERCEL_BYPASS }),
   health: () => smoke(domain),
   promote: id => api(`/v10/projects/${project}/promote/${id}`, "POST"),
@@ -129,7 +145,15 @@ export async function release(p, sha, previous) {
     console.log("Canonical deployment verified", candidate.id, sha);
   } catch {
     // A lost response is not proof that promotion failed.
-    if (await p.live() === candidate.id) {
+    const deadline = Date.now() + 190000;
+    while (Date.now() < deadline) {
+      let observed;
+      try { if (await p.idle()) observed = await p.live(); } catch { /* transient lookup failure */ }
+      if (!observed || observed === previous) {
+        await p.sleep(2000);
+        continue;
+      }
+      guard(observed === candidate.id);
       await p.deployment(previous);
       guard(await p.live() === candidate.id);
       await p.rollback(previous);
@@ -137,12 +161,13 @@ export async function release(p, sha, previous) {
       await p.health();
       guard(await p.live() === previous);
       console.log("Previous deployment restored", previous);
+      break;
     }
     throw new Error("Promotion or verification failed");
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   try {
     if (process.argv[2] === "prepare") {
       console.log("previous=" + await preflight());

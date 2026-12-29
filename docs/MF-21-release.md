@@ -1,0 +1,59 @@
+# MF-21 · protected web releases
+
+**Draft only.** This change leaves Git deployment and the active CI workflow alone. Only disposable tests run on pull requests. The [replacement CI file](../scripts/release/ci.yml.example) lives outside Actions. Merging the draft alone would still use today's automatic Vercel Git deployment without a migration gate. Do not merge it as an activation. No agent activation, desktop binary distribution or billing changes are included.
+
+## One-time cutover from the desktop
+
+Require a separate owner-approved change window. Keep the existing application serving traffic. Do not merge any schema-dependent feature until the first gated production run succeeds.
+
+1. In GitHub Settings, protect main with required CI, independent current-head review, stale approval dismissal, no direct pushes, deletion, force pushes or bypass. Require trusted review for workflow, dependency, migration, release script and Vercel config changes. Restrict Actions to reviewed, pinned dependencies. Create the **production** environment with selected branch main only (no tag rules), required independent reviewer and self-review/bypass disabled. Confirm a second eligible reviewer exists. Keep repository variable `MINUFORM_RELEASES` absent. Keep all credentials in that environment only. Never enable secrets for fork workflows. If any protection is unavailable, stop.
+2. Verify the existing Supabase project, private maintenance route, restore capability, runtime connector pointing at the same database, and environment entries below. Confirm the runner can reach the direct TLS endpoint (including IPv6 if required). No fallback to a transaction pooler, relaxed TLS, paid upgrade or general-purpose privileged runner. Validate Vercel project-scoped permissions, CLI monorepo root, deployment protection, alias response and rollback eligibility with an authorized isolated rehearsal before cutover. These capabilities have **not** been verified live. The current single environment cannot provide that rehearsal by itself.
+3. Freeze main merges and every other writer to production domains, including dashboard promotions and hooks. Drain pending jobs. Record current healthy deployment ID, SHA, domain and rollback eligibility. In Vercel project Settings → Environments → Production, turn off **Auto-assign Custom Production Domains** and verify the setting before any merge. **Releases will pause here.** Verify `minuform.vercel.app` is held on the current deployment as a controlled production domain. Vercel's generated project-scope URL can serve staged code early. It must not carry user traffic, OAuth callbacks or scheduled clients. Ensure unpromoted URLs are protected. If these conditions cannot hold, abort the cutover.
+4. In a separately reviewed cutover PR, replace `.github/workflows/ci.yml` with the exact template, retaining any subsequently reviewed CI updates in both copies. At the configured Vercel project Root Directory (repository root or apps/web), merge this property into vercel.json. Keep it in every future commit.
+
+   ```json
+   {"git":{"deploymentEnabled":{"main":false}}}
+   ```
+
+   Keep automatic previews on other branches only if isolated from production secrets and data. While frozen, merge the cutover with the repository switch still off. Verify CI passed on that main SHA, production skipped, no main Git deployment queued and the canonical domain stayed put. A missing workflow or failed deployment suppression is a stop condition. Do not depend on a paid Deployment Check.
+5. Set environment variable `MINUFORM_CUTOVER=main-git-disabled` in the GitHub production environment only after those checks. Set repository Actions variable `MINUFORM_RELEASES=armed`. In Actions → CI → Run workflow choose main. Verify the SHA, backup receipt and target before approving production. The workflow repeats CI, then runs the protected job automatically after approval. Subsequent main pushes follow the same path. Only unfreeze once Vercel shows the recorded releaseSha and READY deployment as Current, the domain passes probes, and Git suppression remains in place. Recheck auto-assignment after promotions and rollbacks. A changed setting blocks the next run.
+
+To abandon setup, disarm, drain jobs, inspect pending deployments and keep the freeze. Revert the cutover through review with domain assignment still off. Verify the intended compatible SHA before explicitly restoring Git delivery and assignment. Never turn on both paths together. Disarming does not cancel an active job. Keep a single domain writer throughout. Actions concurrency cannot lock dashboard changes, guarantee FIFO or atomically compare main and promote across providers. A newer queued job can displace another. Rerun CI on latest main if necessary.
+
+## Protected environment inputs
+
+- `VERCEL_TOKEN` limited to this project for read, stage, promote and rollback, and `VERCEL_BYPASS` for automation on this project only. The bypass header is sent only to the verified deployment host without following redirects. Never put credentials in metadata, command arguments, repository variables, build output or issue comments.
+- `DATABASE_URL_UNPOOLED` direct postgresql URL for database postgres at db.&lt;ref&gt;.supabase.co without options. Use a dedicated maintenance role with connection, catalog access including pg_control_system(), schema usage/create, ledger read/lock/insert and sequence access, REFERENCES on users and sessions and required DDL rights. Forbid untrusted CREATE on public. Ensure provider default grants do not expose new tables to PUBLIC or Supabase API roles. Verify runtime role access to new tables separately before enabling agents. Use `DATABASE_CA_CERT` for the trusted CA if needed. Pin `DB_REF` and `DB_SYSTEM_ID` independently from provider inventory and the system_identifier text returned by pg_control_system(). If permissions or routing are unavailable, leave disarmed.
+- `RESTORE_RECEIPT` is an **owner attestation**, not automatic provider verification. Before a schema change, use the provider's protected backup interface to take or identify a fresh completed backup. Restore that backup to a different isolated approved project with no clients or traffic, verify ledger, schema and application recovery there, and retain private audit records. No dumps, records or screenshots in Actions. If no safe restore target exists, block. An independent reviewer must match the provider records to the following fields before approving. Set the environment secret before approval. No terminal migration is required.
+
+```json
+{
+  "sha": "<full main SHA>",
+  "source": "<source project ref>",
+  "system": "<decimal system identifier as text>",
+  "destination": "<different restore project ref>",
+  "backupId": "<provider backup record>",
+  "backupAt": "<UTC completion timestamp>",
+  "restoreId": "<private restore record>",
+  "restoredAt": "<later UTC verification timestamp>",
+  "verified": true
+}
+```
+
+The script rejects evidence older than 24 hours at write time. An already expanded database needs no write receipt. Receipt authenticity depends on protected environment administration and independent approval. The December recovery record is insufficient. No live credentials, backup, grants, runner connectivity or provider permissions are established by this draft.
+
+## Execution and recovery
+
+The CI job uses a disposable local service. The protected job checks main against the exact checkout, validates team, repository, project, domain, deployment and cutover, then runs only the reviewed Drizzle expansion. An advisory lock, ledger lock and short timeouts protect a single transaction. Only the exact 0000–0006 or 0000–0008 ledger and pinned migration set pass. The job verifies agent columns, selected constraints, expiry index presence and API grants. Future migrations need new review, compatibility tests and a new digest. Keep old readers working through rollback. Defer removals to a separate release after the rollback window.
+
+A checksum-pinned Linux CLI uploads an archive of the checked SHA with `--prod --skip-domain`. The remote build receives no runner database credentials. Verify Vercel production build settings continue to run only the web build. The project must return the deployment ID, owner, metadata, alias and job status expected by the scripts. Probes check OpenAPI, Google sign-in markup and the expected 401 after a random nonexistent desktop session lookup against the application database. They never sign in, issue tokens or write user data. This checks the session query, not the runtime role's full agent permissions. The schema gate is separate. A failed preparation, migration or staged probe stops promotion.
+
+After promotion, the job verifies the canonical alias and probes again. If verification fails it waits for the domain job to settle and rolls back only while the candidate still owns the alias, to the exact previously healthy ID. A recovered run still fails. An ambiguous timeout, runner interruption, conflicting writer or failed rollback requires immediate manual reconciliation. Disarm, freeze and inspect Vercel → Deployments → Current and pending jobs. On Hobby use **Instant Rollback** only after confirming the current candidate and matching its previousDeployment metadata to the immediately previous verified deployment. If mismatched, stop. Verify Current, canonical sign-in, OpenAPI and database health before resuming. Avoid a second privileged dispatch path for rollback.
+
+Retain compatible additive tables on application rollback. Never automatically drop tables, replay a partial ledger or restore over live writes. For genuine data failure stop writes under incident approval, preserve current state, restore separately, reconcile later writes and validate integrity before a separately approved cutover.
+
+## Verification
+
+Run `TEST_RELEASE_DB=true npm run check -- javascript` with the disposable loopback database from the README and a role able to create a temporary database. This runs the simulated release tests, migration fixtures and the same anonymous HTTP probes against local Next.js. Use actionlint on the template via stdin. No provider mutation is part of testing.
+
+References — [Vercel staged promotion](https://vercel.com/docs/deployments/promoting-a-deployment), [Git settings](https://vercel.com/docs/project-configuration/git-configuration), [external CI](https://vercel.com/docs/git/external-pipelines), [rollback limits](https://vercel.com/docs/instant-rollback), [GitHub environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments).

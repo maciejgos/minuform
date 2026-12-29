@@ -43,6 +43,12 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
       await expand(db,id,approve);
       assert.equal(writes,2);
       assert.equal((await db.query("SELECT * FROM users")).rowCount,1);
+      await db.query("GRANT SELECT ON agent_grants TO PUBLIC");
+      await assert.rejects(expand(db,id,approve));
+      await db.query("REVOKE SELECT ON agent_grants FROM PUBLIC");
+      await db.query("ALTER TABLE agent_limits RENAME COLUMN calls TO unexpected");
+      await assert.rejects(expand(db,id,approve));
+      await db.query("ALTER TABLE agent_limits RENAME COLUMN unexpected TO calls");
       await db.query("UPDATE drizzle.__drizzle_migrations SET hash='drift' WHERE id=1");
       await assert.rejects(expand(db,id,approve));
     } finally {

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { release } from "./release.mjs";
 import { connection, evidence } from "./migrate.mjs";
@@ -9,7 +9,11 @@ const old = "dpl_blue";
 const green = "dpl_green";
 
 test("workflow isolates secrets, serializes production and runs CI first", () => {
-  const [ci, prod] = readFileSync("scripts/release/ci.yml.example", "utf8").split("\n  production:");
+  const active = readFileSync(".github/workflows/ci.yml", "utf8");
+  const workflow = readFileSync("scripts/release/ci.yml.example", "utf8");
+  if (active.includes("production:") || ["vercel.json","apps/web/vercel.json"].some(f => existsSync(f) &&
+    JSON.parse(readFileSync(f)).git?.deploymentEnabled?.main === false)) assert.equal(active, workflow);
+  const [ci, prod] = workflow.split("\n  production:");
   assert.doesNotMatch(ci, /secrets\.|pull_request_target|workflow_run/);
   for (const gate of ["needs: javascript", "environment: production", "github.ref_protected",
     "github.ref == 'refs/heads/main'", "github.repository == 'maciejgos/minuform'",
@@ -38,12 +42,13 @@ test("target and fresh owner receipt are bound to this database and release", ()
     {backupAt:new Date(now-86400001)}, {restoredAt:new Date(now+1)}]) assert.throws(() => verify(bad));
 });
 
-for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "post", "lost reply", "race", "rollback failure"]) {
+for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "post", "lost reply", "delayed", "race", "rollback failure"]) {
   test(scenario, async () => {
     let alias = old;
     const events = [];
     let checks = 0;
     const p = {
+      idle: () => true,
       preflight: () => alias,
       current() { if (++checks === 2 && scenario === "stale") throw Error(); },
       stage() { events.push("stage"); return "host"; },
@@ -54,9 +59,14 @@ for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "po
         if (scenario === "probe") throw Error();
         if (scenario === "changed") alias = "other";
       },
-      live: () => alias,
+      live() {
+        if (alias === "unavailable") { alias = old; throw Error(); }
+        return alias;
+      },
+      sleep() { if (scenario === "delayed" && alias === old) alias = green; },
       promote(id) {
         events.push("promote"); alias = id;
+        if (scenario === "delayed") { alias = "unavailable"; throw Error(); }
         if (scenario === "lost reply") throw Error();
       },
       waitFor: id => assert.equal(alias,id),
@@ -76,7 +86,7 @@ for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "po
       assert.deepEqual(events,["stage","probe","promote","check"]);
     } else {
       await assert.rejects(release(p,sha,old));
-      if (["post","lost reply"].includes(scenario)) assert.deepEqual(events.slice(-2),["rollback","check"]);
+      if (["post","lost reply","delayed"].includes(scenario)) assert.deepEqual(events.slice(-2),["rollback","check"]);
       else if (scenario === "rollback failure") assert.equal(events.at(-1),"rollback");
       else if (scenario === "race") assert.equal(alias,"other");
       else assert.ok(!events.includes("promote"));

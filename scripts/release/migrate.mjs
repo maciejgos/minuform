@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { pathToFileURL } from "node:url";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import pg from "pg";
 
@@ -27,7 +26,8 @@ export function evidence(env, now = Date.now()) {
   const a = JSON.parse(env.RESTORE_RECEIPT);
   const backup = Date.parse(a.backupAt);
   const restored = Date.parse(a.restoredAt);
-  requireSafe(/^[a-f0-9]{40}$/.test(a.sha) && a.sha === env.GITHUB_SHA &&
+  requireSafe(typeof a.backupAt === 'string' && typeof a.restoredAt === 'string' &&
+    /^[a-f0-9]{40}$/.test(a.sha) && a.sha === env.GITHUB_SHA &&
     a.source === env.DB_REF && a.system === env.DB_SYSTEM_ID &&
     /^[a-z0-9]{20}$/.test(a.destination) && a.source !== a.destination &&
     [a.backupId, a.restoreId].every(s => typeof s === "string" && s.trim().length >= 4) &&
@@ -73,6 +73,31 @@ export async function expand(client, system, beforeWrite) {
           ('public.agent_grants'::regclass, 'agent_grants_code_hash_unique'),
           ('public.agent_grants'::regclass, 'agent_grants_token_hash_unique'))) = 5 AS ok`);
     requireSafe(schema.ok);
+    const { rows: columns } = await client.query(`
+      SELECT relname, string_agg(attname||':'||format_type(atttypid,atttypmod)||
+        CASE WHEN attnotnull THEN '!' ELSE '' END, ',' ORDER BY attnum) AS signature
+      FROM pg_attribute JOIN pg_class ON attrelid=pg_class.oid
+      WHERE relnamespace='public'::regnamespace AND relkind='r' AND attnum>0 AND NOT attisdropped
+        AND relname IN ('agent_grants','agent_limits','agent_usage')
+      GROUP BY relname`);
+    const signatures = Object.fromEntries(columns.map(r => [r.relname, r.signature]));
+    requireSafe(signatures.agent_grants === "id:uuid!,session_id:uuid!,client_id:text!,redirect_uri:text!,resource:text!,scope:text[]!,challenge:text!,state:text!,consent_hash:text,code_hash:text,consumed:integer!,token_hash:text,expires_at:timestamp with time zone!" &&
+      signatures.agent_limits === "bucket:integer!,minute:timestamp with time zone!,calls:integer!" &&
+      signatures.agent_usage === "user_id:uuid!,minute:timestamp with time zone!,calls:integer!");
+    // Do not change existing provider ACLs. Refuse unsafe default or inherited grants.
+    const exposed = await client.query(`
+      SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
+      WHERE c.relnamespace='public'::regnamespace
+        AND c.relname IN ('agent_grants','agent_limits','agent_usage') AND acl.grantee=0
+      UNION ALL
+      SELECT 1 FROM pg_class c CROSS JOIN pg_roles r
+      WHERE c.relnamespace='public'::regnamespace
+        AND c.relname IN ('agent_grants','agent_limits','agent_usage')
+        AND r.rolname IN ('anon','authenticated','service_role')
+        AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+          OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+      LIMIT 1`);
+    requireSafe(exposed.rowCount === 0);
     await client.query("COMMIT");
   } catch (error) {
     await client.query("ROLLBACK");
@@ -80,7 +105,7 @@ export async function expand(client, system, beforeWrite) {
   }
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (import.meta.main) {
   const env = process.env;
   try {
     const { current } = await import("./release.mjs");
