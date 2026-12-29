@@ -65,12 +65,18 @@ export function resolveHistoricalRate(revisions: readonly Revision[], startMs: n
   return project?.kind === "project" ? effectiveRate(records, project) : undefined;
 }
 
-export function resolveWorkCategory(revisions: readonly Revision[], startMs: number, projectId: string, taskId: string | null) {
-  const records = catalogAt(revisions, startMs);
+export function trackableProject(records: ReadonlyMap<string, Revision>, projectId: string) {
   const project = records.get(projectId);
   if (project?.kind !== "project" || project.archived) return undefined;
   const client = project.clientId === null ? null : records.get(project.clientId);
   if (client !== null && (client?.kind !== "client" || client.archived)) return undefined;
+  return project;
+}
+
+export function resolveWorkCategory(revisions: readonly Revision[], startMs: number, projectId: string, taskId: string | null) {
+  const records = catalogAt(revisions, startMs);
+  const project = trackableProject(records, projectId);
+  if (!project) return undefined;
   const task = taskId === null ? null : records.get(taskId);
   if (task !== null && (task?.kind !== "task" || task.archived || task.projectId !== projectId)) return undefined;
   return { projectId, taskId, clientId: project.clientId, billable: project.billable,

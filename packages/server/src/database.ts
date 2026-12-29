@@ -17,4 +17,4 @@ export function connectDatabase(connectionString: string, certificateAuthority?:
   return { db: drizzle(pool), close: () => pool.end() };
 }
 
-export type Database = ReturnType<typeof connectDatabase>["db"];
+export type Database = Omit<ReturnType<typeof connectDatabase>["db"], "$client">;

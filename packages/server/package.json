@@ -4,11 +4,13 @@
   "private": true,
   "dependencies": {
     "@minuform/contracts": "0.1.0",
+    "@minuform/domain": "0.1.0",
+    "@modelcontextprotocol/sdk": "^1.32.3",
     "drizzle-orm": "^0.45.4",
     "jose": "^6.2.18",
     "openid-client": "^6.9.1",
     "pg": "^8.23.1",
-    "@minuform/domain": "0.1.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
@@ -21,6 +23,7 @@
   },
   "exports": {
     ".": "./src/workspaces.ts",
+    "./agent": "./src/agent.ts",
     "./account": "./src/account.ts",
     "./auth": "./src/auth.ts",
     "./apple": "./src/apple.ts",

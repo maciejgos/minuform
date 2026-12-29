@@ -108,3 +108,10 @@ export const syncChanges = pgTable("sync_changes", {
   revision: bigint({ mode: "bigint" }).notNull(),
   change: jsonb().$type<SyncChange>().notNull(),
 }, table => [primaryKey({ columns: [table.workspaceId, table.revision] })]);
+
+// One shared budget per owner across grants, transports and function instances.
+export const agentUsage = pgTable("agent_usage", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  minute: timestamp("minute", { withTimezone: true }).notNull(),
+  calls: integer("calls").notNull(),
+});
