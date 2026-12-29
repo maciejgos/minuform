@@ -1,0 +1,170 @@
+import { randomUUID } from "node:crypto";
+import OAuth from "@node-oauth/oauth2-server";
+import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { admit, agentConfig, digest, liveSession, registered, type Config } from "./agent-auth.ts";
+import { boundedText } from "./agent-body.ts";
+import { operations } from "./agent-tools.ts";
+import { authService, randomSecret } from "./auth.ts";
+import type { Database } from "./database.ts";
+import { agentGrants as grants, sessions } from "./schema.ts";
+
+const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
+const error = (status = 400, error = "invalid_request") => Response.json({ error }, { status, headers });
+const permissions = new Map<string, string>(Object.values(operations).map(([scope, , description]) => [scope, description]));
+const validScopes = (scopes?: string[]) => !!scopes?.length && scopes.every(scope => permissions.has(scope));
+const resources = (config: Config) => [config.origin + "/mcp", config.origin + "/api/v1/agent"];
+type Grant = typeof grants.$inferSelect;
+
+export function discovery() {
+  const config = agentConfig(process.env);
+  if (!config) return error(503, "temporarily_unavailable");
+  const issuer = config.origin;
+  return Response.json({ issuer, authorization_endpoint: issuer + "/oauth/authorize",
+    token_endpoint: issuer + "/oauth/token", revocation_endpoint: issuer + "/oauth/revoke",
+    response_types_supported: ["code"], grant_types_supported: ["authorization_code"],
+    token_endpoint_auth_methods_supported: ["none"], revocation_endpoint_auth_methods_supported: ["none"],
+    code_challenge_methods_supported: ["S256"], scopes_supported: [...permissions.keys()] }, { headers });
+}
+
+// Authorization and exchange each hold the corresponding grant row lock.
+// Only digests of consent handles, authorization codes and access tokens persist.
+function provider(db: Database, config: Config, grant: Grant) {
+  const client = { id: config.client, grants: ["authorization_code"], redirectUris: [config.redirect] };
+  const user = { id: grant.sessionId };
+  const row = eq(grants.id, grant.id);
+  const model: OAuth.AuthorizationCodeModel = {
+    async getClient(id, secret) { return id === client.id && !secret ? client : false; },
+    async validateScope(_user, _client, scopes) { return validScopes(scopes) ? scopes : false; },
+    async saveAuthorizationCode(code) {
+      await db.update(grants).set({ codeHash: digest(code.authorizationCode), consentHash: null,
+        expiresAt: code.expiresAt }).where(row);
+      return { ...code, client, user };
+    },
+    async getAuthorizationCode(code) {
+      if (digest(code) !== grant.codeHash || grant.consumed) return false;
+      return { authorizationCode: code, expiresAt: grant.expiresAt, redirectUri: config.redirect,
+        codeChallenge: grant.challenge, codeChallengeMethod: "S256", scope: grant.scope, client, user };
+    },
+    async revokeAuthorizationCode() {
+      const [used] = await db.update(grants).set({ consumed: 1 }).where(and(row, eq(grants.consumed, 0))).returning({ id: grants.id });
+      return !!used;
+    },
+    async saveToken({ accessToken, accessTokenExpiresAt, scope }) {
+      if (!accessTokenExpiresAt) return false;
+      await db.update(grants).set({ tokenHash: digest(accessToken), expiresAt: accessTokenExpiresAt }).where(row);
+      return { accessToken, accessTokenExpiresAt, scope, client, user };
+    },
+    // Resource authentication uses the joined session and workspace query.
+    async getAccessToken() { return false; },
+  };
+  return new OAuth({ model, requirePKCE: true, accessTokenLifetime: 900, authorizationCodeLifetime: 60,
+    requireClientAuthentication: { authorization_code: false }, authenticateHandler: { handle: () => user } });
+}
+
+function html(content: string, status = 200) {
+  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Minuform access</title><main>' +
+    content + '</main></html>', { status, headers: { ...headers, "Referrer-Policy": "origin", "Content-Type": "text/html; charset=utf-8",
+    "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" } });
+}
+
+async function consent(db: Database, config: Config, sessionId: string, params: URLSearchParams) {
+  const { client_id, redirect_uri, resource, scope, code_challenge, code_challenge_method, response_type, state } =
+    Object.fromEntries(params);
+  const scopes = scope?.split(" ");
+  if (client_id !== config.client || redirect_uri !== config.redirect || response_type !== "code" ||
+    code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(code_challenge ?? "") ||
+    !state || !/^[ -~]{1,1024}$/.test(state) || !resources(config).includes(resource)) return error();
+  if (!validScopes(scopes) || new Set(scopes).size !== scopes.length) return error(400, "invalid_scope");
+  const handle = randomSecret();
+  await db.delete(grants).where(lt(grants.expiresAt, sql`now()`));
+  await db.insert(grants).values({ id: randomUUID(), sessionId, clientId: client_id, redirectUri: redirect_uri,
+    resource, scope: scopes, challenge: code_challenge, state, consentHash: digest(handle),
+    expiresAt: new Date(Date.now() + 300000) });
+  // Only configured identifiers, validated scope labels and random base64url appear in HTML.
+  return html(`<h1>Allow ${config.client} to access Minuform?</h1>
+    <p>${new URL(config.redirect).hostname} requests ${resource.endsWith("/mcp") ? "MCP" : "REST"} access
+    to your signed-in account for up to 15 minutes.</p>
+    <ul>${scopes.map(s => `<li>${s} — ${permissions.get(s)}</li>`).join("")}</ul>
+    <p>Sign out to end access early. Entry drafts require a separate manual save.</p>
+    <form method="post" action="/oauth/authorize"><input type="hidden" name="consent" value="${handle}">
+    <button name="decision" value="deny">Deny</button> <button name="decision" value="allow">Allow access</button></form>`);
+}
+
+async function decide(db: Database, config: Config, sessionId: string, params: URLSearchParams) {
+  const decision = params.get("decision");
+  if (decision !== "allow" && decision !== "deny") return error();
+  return db.transaction(async tx => {
+    const [grant] = await tx.select().from(grants).where(and(registered(config), eq(grants.sessionId, sessionId),
+      eq(grants.consentHash, digest(params.get("consent") ?? "")), gt(grants.expiresAt, sql`now()`))).for("update");
+    if (!grant || !resources(config).includes(grant.resource)) return error();
+    const redirect = new URL(config.redirect);
+    redirect.searchParams.set("state", grant.state);
+    if (decision === "deny") {
+      await tx.delete(grants).where(eq(grants.id, grant.id));
+      redirect.searchParams.set("error", "access_denied");
+    } else {
+      const query = { client_id: config.client, redirect_uri: config.redirect, response_type: "code",
+        scope: grant.scope.join(" "), state: grant.state, code_challenge: grant.challenge, code_challenge_method: "S256" };
+      const result = await provider(tx, config, grant).authorize(
+        new OAuth.Request({ method: "GET", query, headers: {} }), new OAuth.Response());
+      redirect.searchParams.set("code", result.authorizationCode);
+    }
+    return new Response(null, { status: 303, headers: { ...headers, Location: redirect.href } });
+  });
+}
+
+async function exchange(db: Database, config: Config, params: URLSearchParams) {
+  const body = Object.fromEntries(params);
+  if (params.has("scope") || body.grant_type !== "authorization_code" || body.redirect_uri !== config.redirect ||
+      !body.code || !body.code_verifier || !resources(config).includes(body.resource)) return error();
+  return db.transaction(async tx => {
+    const [row] = await tx.select({ grant: grants }).from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
+      .where(and(eq(grants.codeHash, digest(body.code)), registered(config), eq(grants.resource, body.resource),
+        liveSession(), gt(grants.expiresAt, sql`now()`))).for("update", { of: grants });
+    if (!row) return error(400, "invalid_grant");
+    if (row.grant.consumed) {
+      await tx.delete(grants).where(eq(grants.id, row.grant.id));
+      return error(400, "invalid_grant");
+    }
+    const request = new OAuth.Request({ method: "POST", body, query: {}, headers: {
+      "content-type": "application/x-www-form-urlencoded", "content-length": String(params.toString().length),
+    } });
+    const response = new OAuth.Response();
+    try {
+      await provider(tx, config, row.grant).token(request, response);
+      return Response.json(response.body, { headers: { ...headers, Pragma: "no-cache" } });
+    } catch (cause) {
+      // Commit consumption even on failed PKCE validation.
+      if (response.status === 400) return error(400, "invalid_grant");
+      throw cause;
+    }
+  });
+}
+
+export async function issuerRequest(request: Request, getDatabase: () => Database, endpoint: string, webSecret?: string) {
+  try {
+    const config = agentConfig(process.env);
+    if (!config) return error(503, "temporarily_unavailable");
+    const db = getDatabase();
+    if (!await admit(db, request)) return error(429, "temporarily_unavailable");
+    if (request.headers.has("authorization")) return error(400, "invalid_client");
+    const get = request.method === "GET";
+    if (get && endpoint !== "authorize") return error(405);
+    if (!get && request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded") return error();
+    const raw = get ? new URL(request.url).search : await boundedText(request);
+    if (!raw || raw.length > 8192) return error();
+    const params = new URLSearchParams(raw);
+    if (new Set(params.keys()).size !== params.size) return error();
+    if (endpoint === "authorize") {
+      if (!get && request.headers.get("origin") !== config.origin) return error(403, "access_denied");
+      const session = webSecret && await authService(db).authenticatedSession(webSecret, "web");
+      if (!session) return html('<h1>Sign in to Minuform</h1><p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
+      return await (get ? consent : decide)(db, config, session.sessionId, params);
+    }
+    if (params.get("client_id") !== config.client || params.has("client_secret")) return error(400, "invalid_client");
+    if (endpoint === "token") return await exchange(db, config, params);
+    if (endpoint !== "revoke" || !params.get("token")) return error();
+    await db.delete(grants).where(and(registered(config), eq(grants.tokenHash, digest(params.get("token")!))));
+    return new Response(null, { headers });
+  } catch { return error(503, "temporarily_unavailable"); }
+}

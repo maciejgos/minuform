@@ -108,3 +108,32 @@ export const syncChanges = pgTable("sync_changes", {
   revision: bigint({ mode: "bigint" }).notNull(),
   change: jsonb().$type<SyncChange>().notNull(),
 }, table => [primaryKey({ columns: [table.workspaceId, table.revision] })]);
+
+// One shared budget per owner across grants, transports and function instances.
+export const agentUsage = pgTable("agent_usage", {
+  userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  minute: timestamp("minute", { withTimezone: true }).notNull(),
+  calls: integer("calls").notNull(),
+});
+
+export const agentGrants = pgTable("agent_grants", {
+  id: uuid().primaryKey(),
+  sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+  clientId: text("client_id").notNull(),
+  redirectUri: text("redirect_uri").notNull(),
+  resource: text().notNull(),
+  scope: text().array().notNull(),
+  challenge: text().notNull(),
+  state: text().notNull(),
+  consentHash: text("consent_hash").unique(),
+  codeHash: text("code_hash").unique(),
+  consumed: integer().notNull().default(0),
+  tokenHash: text("token_hash").unique(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, table => [index("agent_grants_expiry").on(table.expiresAt)]);
+
+export const agentLimits = pgTable("agent_limits", {
+  bucket: integer().primaryKey(),
+  minute: timestamp("minute", { withTimezone: true }).notNull(),
+  calls: integer().notNull(),
+});
