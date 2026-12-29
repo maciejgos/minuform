@@ -8,16 +8,21 @@ function requireSafe(ok) {
 }
 
 export function connection(env) {
-  const url = new URL(env.DATABASE_URL_UNPOOLED);
-  requireSafe(/^[a-z0-9]{20}$/.test(env.DB_REF) &&
-    url.hostname === `db.${env.DB_REF}.supabase.co` &&
-    url.protocol === "postgresql:" && (!url.port || url.port === "5432") &&
-    url.pathname === "/postgres" && !url.search && !url.hash && url.username && url.password);
+  const url = new URL(env.RELEASE_DB_SESSION_URL);
+  const { DB_REF, DB_ROLE, DB_POOLER_HOST, DB_SYSTEM_ID } = env;
+  requireSafe(/^[a-z0-9]{20}$/.test(DB_REF ?? "") &&
+    /^[a-z_][a-z0-9_]{0,62}$/.test(DB_ROLE ?? "") &&
+    !/^(postgres$|supabase_|pg_|anon$|authenticated$|service_role$)/.test(DB_ROLE) &&
+    /^aws-[0-9]+-[a-z]+-[a-z]+-[0-9]+\.pooler\.supabase\.com$/.test(DB_POOLER_HOST ?? "") &&
+    /^[1-9][0-9]{0,19}$/.test(DB_SYSTEM_ID ?? "") &&
+    url.hostname === DB_POOLER_HOST && url.protocol === "postgresql:" &&
+    url.port === "5432" && url.pathname === "/postgres" && !/[?#]/.test(env.RELEASE_DB_SESSION_URL) &&
+    decodeURIComponent(url.username) === `${DB_ROLE}.${DB_REF}` && url.password);
   return {
-    host: url.hostname, port: 5432, database: "postgres",
-    user: decodeURIComponent(url.username), password: decodeURIComponent(url.password),
-    ssl: { rejectUnauthorized: true, ca: env.DATABASE_CA_CERT || undefined },
-    connectionTimeoutMillis: 10000, statement_timeout: 15000,
+    host: DB_POOLER_HOST, port: 5432, database: "postgres",
+    user: `${DB_ROLE}.${DB_REF}`, password: decodeURIComponent(url.password),
+    ssl: { rejectUnauthorized: true, servername: DB_POOLER_HOST, ca: env.DATABASE_CA_CERT || undefined },
+    connectionTimeoutMillis: 10000, query_timeout: 20000,
   };
 }
 
@@ -29,20 +34,24 @@ export function evidence(env, now = Date.now()) {
   requireSafe(typeof a.backupAt === 'string' && typeof a.restoredAt === 'string' &&
     /^[a-f0-9]{40}$/.test(a.sha) && a.sha === env.GITHUB_SHA &&
     a.source === env.DB_REF && a.system === env.DB_SYSTEM_ID &&
-    /^[a-z0-9]{20}$/.test(a.destination) && a.source !== a.destination &&
+    a.destinationKind === "isolated-local-postgres" &&
+    /^local:[a-f0-9]{32}$/.test(a.destination ?? "") &&
     [a.backupId, a.restoreId].every(s => typeof s === "string" && s.trim().length >= 4) &&
     a.verified === true && now - backup <= 86400000 && backup < restored && restored <= now);
 }
 
-export async function expand(client, system, beforeWrite) {
+export async function expand(client, target, beforeWrite) {
   const migrations = readMigrationFiles({ migrationsFolder: "packages/server/drizzle" });
   requireSafe(createHash("sha256").update(JSON.stringify(migrations)).digest("hex") === approved);
   await client.query("BEGIN");
   try {
-    await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'; SET LOCAL search_path=public");
+    await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'; SET LOCAL search_path=public, pg_temp");
     const { rows: [identity] } = await client.query(
-      "SELECT system_identifier::text AS id, pg_try_advisory_xact_lock(210007) AS locked FROM pg_control_system()");
-    requireSafe(identity.locked && identity.id === system);
+      `SELECT system_identifier::text AS id, current_database() AS database,
+        session_user AS login, current_user AS role, pg_try_advisory_xact_lock(210007) AS locked
+      FROM pg_control_system()`);
+    requireSafe(identity.locked && identity.id === target.system && identity.database === target.database &&
+      identity.login === target.role && identity.role === target.role);
     await client.query("LOCK TABLE drizzle.__drizzle_migrations IN SHARE ROW EXCLUSIVE MODE");
     async function ledger() {
       const { rows } = await client.query(
@@ -58,6 +67,22 @@ export async function expand(client, system, beforeWrite) {
         await client.query("INSERT INTO drizzle.__drizzle_migrations(hash,created_at) VALUES ($1,$2)",
           [m.hash, m.folderMillis]);
       }
+      // Supabase default ACLs can grant API roles access on creation. Keep
+      // these three tables private before their DDL becomes visible.
+      await client.query(`
+        REVOKE ALL ON public.agent_usage, public.agent_grants, public.agent_limits FROM PUBLIC;
+        DO $$
+        DECLARE api_role name;
+        BEGIN
+          FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
+          LOOP
+            EXECUTE format('REVOKE ALL ON public.agent_usage, public.agent_grants, public.agent_limits FROM %I', api_role);
+          END LOOP;
+        END $$;
+        ALTER TABLE public.agent_usage ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.agent_grants ENABLE ROW LEVEL SECURITY;
+        ALTER TABLE public.agent_limits ENABLE ROW LEVEL SECURITY;
+      `);
     }
     requireSafe(await ledger() === 9);
     const { rows: [schema] } = await client.query(`
@@ -77,14 +102,14 @@ export async function expand(client, system, beforeWrite) {
       SELECT relname, string_agg(attname||':'||format_type(atttypid,atttypmod)||
         CASE WHEN attnotnull THEN '!' ELSE '' END, ',' ORDER BY attnum) AS signature
       FROM pg_attribute JOIN pg_class ON attrelid=pg_class.oid
-      WHERE relnamespace='public'::regnamespace AND relkind='r' AND attnum>0 AND NOT attisdropped
+      WHERE relnamespace='public'::regnamespace AND relkind='r' AND relrowsecurity AND attnum>0 AND NOT attisdropped
         AND relname IN ('agent_grants','agent_limits','agent_usage')
       GROUP BY relname`);
     const signatures = Object.fromEntries(columns.map(r => [r.relname, r.signature]));
     requireSafe(signatures.agent_grants === "id:uuid!,session_id:uuid!,client_id:text!,redirect_uri:text!,resource:text!,scope:text[]!,challenge:text!,state:text!,consent_hash:text,code_hash:text,consumed:integer!,token_hash:text,expires_at:timestamp with time zone!" &&
       signatures.agent_limits === "bucket:integer!,minute:timestamp with time zone!,calls:integer!" &&
       signatures.agent_usage === "user_id:uuid!,minute:timestamp with time zone!,calls:integer!");
-    // Do not change existing provider ACLs. Refuse unsafe default or inherited grants.
+    // Reject drift, including inherited privileges and PUBLIC column grants.
     const exposed = await client.query(`
       SELECT 1 FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
       WHERE c.relnamespace='public'::regnamespace
@@ -96,6 +121,11 @@ export async function expand(client, system, beforeWrite) {
         AND r.rolname IN ('anon','authenticated','service_role')
         AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
           OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
+      UNION ALL
+      SELECT 1 FROM pg_class c JOIN pg_attribute a ON a.attrelid=c.oid
+      CROSS JOIN LATERAL aclexplode(a.attacl) acl
+      WHERE c.relnamespace='public'::regnamespace
+        AND c.relname IN ('agent_grants','agent_usage','agent_limits') AND acl.grantee=0
       LIMIT 1`);
     requireSafe(exposed.rowCount === 0);
     await client.query("COMMIT");
@@ -114,7 +144,7 @@ if (import.meta.main) {
     client.on("error", () => { process.exitCode = 1; });
     await client.connect();
     try {
-      await expand(client, env.DB_SYSTEM_ID, async () => {
+      await expand(client, { system: env.DB_SYSTEM_ID, database: "postgres", role: env.DB_ROLE }, async () => {
         evidence(env);
         await current();
       });

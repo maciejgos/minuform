@@ -83,7 +83,9 @@ jobs:
       - name: Verify target and expand approved schema
         env:
           GH_TOKEN: ${{ github.token }}
-          DATABASE_URL_UNPOOLED: ${{ secrets.DATABASE_URL_UNPOOLED }}
+          RELEASE_DB_SESSION_URL: ${{ secrets.RELEASE_DB_SESSION_URL }}
+          DB_ROLE: ${{ secrets.DB_ROLE }}
+          DB_POOLER_HOST: ${{ secrets.DB_POOLER_HOST }}
           DATABASE_CA_CERT: ${{ secrets.DATABASE_CA_CERT }}
           DB_REF: ${{ secrets.DB_REF }}
           DB_SYSTEM_ID: ${{ secrets.DB_SYSTEM_ID }}

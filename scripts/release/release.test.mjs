@@ -28,17 +28,23 @@ test("workflow isolates secrets, serializes production and runs CI first", () =>
 test("target and fresh owner receipt are bound to this database and release", () => {
   const ref = "b".repeat(20);
   const now = Date.now();
-  const receipt = { sha, source: ref, system: "123", destination: "c".repeat(20),
-    verified: true, backupId: "snap", restoreId: "test", backupAt: new Date(now-2000), restoredAt: new Date(now-1000) };
-  const env = { DB_REF: ref, DB_SYSTEM_ID: "123", GITHUB_SHA: sha,
-    DATABASE_URL_UNPOOLED: `postgresql://user:fake@db.${ref}.supabase.co/postgres` };
-  assert.ok(connection(env).ssl.rejectUnauthorized);
-  for (const suffix of ["?sslmode=disable", "x"]) {
-    assert.throws(() => connection({ ...env, DATABASE_URL_UNPOOLED: env.DATABASE_URL_UNPOOLED + suffix }));
+  const receipt = { sha, source: ref, system: "123", destination: "local:" + "c".repeat(32),
+    destinationKind: "isolated-local-postgres", verified: true, backupId: "snap", restoreId: "test",
+    backupAt: new Date(now-2000), restoredAt: new Date(now-1000) };
+  const host = "aws-0-us-east-1.pooler.supabase.com";
+  const url = `postgresql://release_maint.${ref}:fake@${host}:5432/postgres`;
+  const env = { DB_REF: ref, DB_SYSTEM_ID: "123", DB_ROLE: "release_maint", DB_POOLER_HOST: host,
+    GITHUB_SHA: sha, RELEASE_DB_SESSION_URL: url };
+  assert.deepEqual(connection(env).ssl, { rejectUnauthorized: true, servername: host, ca: undefined });
+  for (const invalid of [url + "?sslmode=disable", url + "#", url.replace(":5432", ":6543"),
+    url.replace(":5432", ""), url.replace(host, "db." + ref + ".supabase.co"),
+    url.replace("us-east-1", "us-west-1"), url.replace(ref, "d".repeat(20)),
+    url.replace("release_maint", "postgres"), url.replace("/postgres", "/other")]) {
+    assert.throws(() => connection({ ...env, RELEASE_DB_SESSION_URL: invalid }));
   }
   const verify = patch => evidence({ ...env, RESTORE_RECEIPT: JSON.stringify({...receipt, ...patch}) }, now);
   verify({});
-  for (const bad of [{sha:"x"}, {destination:ref}, {system:"456"}, {verified:false},
+  for (const bad of [{sha:"x"}, {destination:ref}, {destinationKind:"live"}, {source:"d".repeat(20)}, {system:"456"}, {verified:false},
     {backupAt:new Date(now-86400001)}, {restoredAt:new Date(now+1)}]) assert.throws(() => verify(bad));
 });
 
