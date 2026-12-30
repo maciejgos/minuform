@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "minuform",
   "version": "0.1.0-beta.1",
-  "description": "Private Minuform workflow preview. Hosted project lookup awaits activation.",
+  "description": "Private Minuform workflow preview. Project lookup requires the approved private connection.",
   "author": { "name": "Maciej Gos" },
   "homepage": "https://minuform.vercel.app",
   "repository": "https://github.com/maciejgos/minuform",
@@ -12,7 +12,7 @@
       "interface": {
         "displayName": "Minuform",
         "shortDescription": "Private workflow preview",
-        "longDescription": "Prepare text-only time drafts and review user-provided records. Hosted access is unavailable. The planned pilot supports eligible project lookup only.",
+        "longDescription": "Prepare text-only time drafts and review user-provided records. The approved private connection supports eligible project lookup only.",
         "developerName": "Maciej Gos",
         "category": "Productivity",
         "capabilities": ["Read"],
