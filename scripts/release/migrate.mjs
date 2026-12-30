@@ -75,7 +75,7 @@ export function privateGate(env) {
 // One catalog/ledger snapshot for the read-only provider path and the write gate.
 const schemaSQL = `
   WITH schema_check AS (
-  
+
       SELECT to_regclass('public.agent_usage') IS NOT NULL AND
         to_regclass('public.agent_limits') IS NOT NULL AND
         to_regclass('public.agent_grants') IS NOT NULL AND
@@ -88,7 +88,7 @@ const schemaSQL = `
           ('public.agent_grants'::regclass, 'agent_grants_code_hash_unique'),
           ('public.agent_grants'::regclass, 'agent_grants_token_hash_unique'))) = 5 AS ok
   ), columns AS (
-  
+
       SELECT relname, string_agg(attname||':'||format_type(atttypid,atttypmod)||
         CASE WHEN attnotnull THEN '!' ELSE '' END, ',' ORDER BY attnum) AS signature
       FROM pg_catalog.pg_attribute JOIN pg_catalog.pg_class ON attrelid=pg_catalog.pg_class.oid
@@ -96,7 +96,7 @@ const schemaSQL = `
         AND relname IN ('agent_grants','agent_limits','agent_usage')
       GROUP BY relname
   ), exposed AS (
-  
+
       SELECT 1 FROM pg_catalog.pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
       WHERE c.relnamespace='public'::regnamespace
         AND c.relname IN ('agent_grants','agent_limits','agent_usage') AND acl.grantee=0
