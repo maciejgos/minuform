@@ -219,6 +219,10 @@ function vercelProduction(env) {
   return true;
 }
 
+if (typeof import.meta.main !== "boolean") {
+  throw new Error("Schema verification requires a Node version supporting import.meta.main (Node 24.2+).");
+}
+
 if (import.meta.main) {
   const env = process.env;
   try {
