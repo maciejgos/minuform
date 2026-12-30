@@ -14,8 +14,8 @@ const headers = { "Cache-Control": "no-store" };
 const fail = (status: number, extra = {}) => Response.json({ error: status }, { status, headers: { ...headers, ...extra } });
 type Path = "/mcp" | "/api/v1/agent";
 
-export function metadata(path: Path, _request: Request) {
-  const config = agentConfig(process.env);
+export function metadata(path: Path, request: Request) {
+  const config = agentConfig(process.env, request);
   if (!config || (config.pinned && path !== "/mcp")) return fail(503);
   return Response.json({ resource: config.origin + path, authorization_servers: [config.origin],
     bearer_methods_supported: ["header"], scopes_supported: config.pinned ? [chatGPT.scope] : scopes }, { headers });
@@ -28,7 +28,7 @@ async function bodyOf(request: Request) {
 
 export async function agentRequest(request: Request, getDatabase: () => Database, path: Path, operation?: string) {
   try {
-    const config = agentConfig(process.env);
+    const config = agentConfig(process.env, request);
     if (!config || (config.pinned && path !== "/mcp")) return fail(503);
     if (request.headers.has("origin") && request.headers.get("origin") !== config.origin) return fail(403);
     const db = getDatabase();

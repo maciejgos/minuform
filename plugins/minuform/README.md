@@ -8,7 +8,9 @@ The repository includes a local marketplace entry under `.agents/plugins/marketp
 
 ## ChatGPT after activation
 
-Follow the owner's approved [pilot runbook](https://github.com/maciejgos/minuform/blob/main/docs/MF-21.md) once hosted activation is verified. In ChatGPT Plugins → Add custom MCP server, use `https://minuform.vercel.app/mcp` with OAuth and client metadata discovery. The planned pilot pins the public client metadata URL `https://chatgpt.com/oauth/client.json` and exact callback `https://chatgpt.com/connector_platform_oauth_redirect`. Confirm both match the approved registration. Stop on a mismatch or an unexpected scope. Authorize only `projects:read` using the normal Minuform sign-in flow. Keep credentials out of chat.
+The owner registers the private ChatGPT connection once after [pilot activation](https://github.com/maciejgos/minuform/blob/main/docs/MF-21.md). Use OAuth and client metadata discovery with the exact pinned public client and callback. Copy the resulting verified ChatGPT technical app ID into the private release mapping using OpenAI's plugin build tooling. The installed mapped plugin should offer **Connect**, then Minuform Google sign-in and explicit consent for `projects:read`. Users of that packaged release need no endpoint, client configuration or secrets.
+
+The portable source package has the transport endpoint and skills. A verified ChatGPT app registration and its generated mapping are required to test Install → Connect in ChatGPT. Hosted connection remains unavailable pending release.
 
 The only planned tool is `list_trackable_projects`. It returns eligible project names, IDs and optional client labels. The pilot offers no connected timer, entries, proposals, reporting or CSV. Use the signed-in Minuform app for those tasks. ChatGPT server registration is separate from packaging the skills. A future private registered mapping needs the verified technical app ID from the actual connection.
 

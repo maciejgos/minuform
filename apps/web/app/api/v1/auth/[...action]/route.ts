@@ -3,6 +3,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { authCookie, authCookieOptions, desktopToken, getAuth, getProvider, sameOrigin } from "../../../../auth";
 
 const attemptCookie = (state: string) => authCookie("google-" + state);
+const consentCookie = (state: string) => authCookie("agent-consent-" + state);
+const validConsent = (value?: string | null): value is string => !!value && /^[A-Za-z0-9_-]{1,3000}$/.test(value);
 const noStore = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 
 type Context = { params: Promise<{ action: string[] }> };
@@ -29,11 +31,12 @@ function appReturn(result?: { challenge: string } & ({ code: string } | { error:
   );
 }
 
-async function start(challenge?: string) {
+async function start(challenge?: string, consent?: string) {
   const provider = getProvider();
   const attempt = await getAuth().begin(challenge);
   const response = go((await provider.authorize(attempt.state, attempt.nonce, attempt.browser)).href);
   response.cookies.set(attemptCookie(attempt.state), attempt.browser, authCookieOptions(600));
+  if (validConsent(consent)) response.cookies.set(consentCookie(attempt.state), consent, authCookieOptions(600));
   return response;
 }
 
@@ -82,6 +85,7 @@ async function callback(request: NextRequest) {
 
   function finish(response: NextResponse) {
     response.cookies.set(cookieName, "", authCookieOptions(0));
+    response.cookies.set(consentCookie(state!), "", authCookieOptions(0));
     return response;
   }
 
@@ -95,7 +99,11 @@ async function callback(request: NextRequest) {
     const result = await getAuth().complete(identity.issuer, identity.subject, attempt.challenge);
     if (result.kind === "desktop" && attempt.challenge) return finish(appReturn({ challenge: attempt.challenge, code: result.secret }));
     if (result.kind !== "web") return failed("failed");
-    const response = go("/");
+    const consent = request.cookies.get(consentCookie(state))?.value;
+    // The path is fixed. Decoded input is normalized exclusively as query data.
+    const response = go(validConsent(consent)
+      ? "/oauth/authorize?" + new URLSearchParams(Buffer.from(consent, "base64url").toString()).toString()
+      : "/");
     response.cookies.set(authCookie("session"), result.secret, authCookieOptions(7 * 86_400));
     return finish(response);
   } catch {
@@ -122,7 +130,8 @@ export async function POST(request: NextRequest, context: Context) {
       }
       if (action === "google/start") {
         try {
-          return await start();
+          const consent = (await readForm(request))?.get("agent_consent");
+          return await start(undefined, validConsent(consent) ? consent : undefined);
         } catch {
           return go("/sign-in?result=unavailable");
         }

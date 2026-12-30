@@ -11,10 +11,10 @@ import { issuerRequest, discovery } from "../src/agent-issuer.ts";
 import { chatGPT } from "../src/chatgpt-client.ts";
 import { digest } from "../src/agent-auth.ts";
 
-test("hosted production ignores full pilot configuration before database access", async () => {
+test("hosted production defaults off before database access", async () => {
   const origin = "https://minuform.vercel.app";
   Object.assign(process.env, { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production", MINUFORM_PUBLIC_ORIGIN: origin,
-    AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect, AGENT_CHATGPT_PROJECTS: "enabled" });
+    AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect, AGENT_CHATGPT_PROJECTS: "off" });
   let attempts = 0;
   const unavailable = () => { attempts++; throw new Error("unexpected database access"); };
   assert.equal(discovery(new Request(origin)).status, 503);
@@ -26,6 +26,18 @@ test("hosted production ignores full pilot configuration before database access"
   for (const endpoint of ["authorize", "token", "revoke"]) {
     assert.equal((await issuerRequest(new Request(origin + "/oauth/" + endpoint), unavailable, endpoint)).status, 503);
   }
+  process.env.AGENT_CHATGPT_PROJECTS = "enabled";
+  assert.equal(discovery(new Request(origin)).status, 200);
+  assert.equal(discovery(new Request("https://preview.example")).status, 503);
+  for (const key of ["AGENT_CLIENT_ID", "AGENT_REDIRECT_URI", "MINUFORM_PUBLIC_ORIGIN"] as const) {
+    const previous = process.env[key];
+    process.env[key] = "unexpected";
+    assert.equal(discovery(new Request(origin)).status, 503);
+    process.env[key] = previous;
+  }
+  assert.equal(metadata("/api/v1/agent", new Request(origin)).status, 503);
+  process.env.VERCEL_ENV = "preview";
+  assert.equal(discovery(new Request(origin)).status, 503);
   assert.equal(attempts, 0);
   delete process.env.VERCEL_ENV;
   delete process.env.VERCEL;

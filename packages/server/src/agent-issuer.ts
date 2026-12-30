@@ -16,8 +16,8 @@ const validScopes = (scopes?: string[]) => !!scopes?.length && scopes.every(scop
 const resources = (config: Config) => config.pinned ? [config.origin + "/mcp"] : [config.origin + "/mcp", config.origin + "/api/v1/agent"];
 type Grant = typeof grants.$inferSelect;
 
-export function discovery(_request: Request) {
-  const config = agentConfig(process.env);
+export function discovery(request: Request) {
+  const config = agentConfig(process.env, request);
   if (!config) return error(503, "temporarily_unavailable");
   const issuer = config.origin;
   return Response.json({ issuer, authorization_response_iss_parameter_supported: true,
@@ -89,7 +89,7 @@ async function consent(db: Database, config: Config, sessionId: string, params: 
     <p>${new URL(config.redirect).hostname} requests ${resource.endsWith("/mcp") ? "MCP" : "REST"} access
     to your signed-in account for up to 15 minutes.</p>
     <ul>${scopes.map(s => `<li>${s} — ${permissions.get(s)}</li>`).join("")}</ul>
-    <p>Sign out to end access early. Entry drafts require a separate manual save.</p>
+    <p>Sign out to end access early.</p>
     <form method="post" action="/oauth/authorize"><input type="hidden" name="consent" value="${handle}">
     <button name="decision" value="deny">Deny</button> <button name="decision" value="allow">Allow access</button></form>`);
 }
@@ -150,7 +150,7 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
 
 export async function issuerRequest(request: Request, getDatabase: () => Database, endpoint: string, webSecret?: string) {
   try {
-    const config = agentConfig(process.env);
+    const config = agentConfig(process.env, request);
     if (!config) return error(503, "temporarily_unavailable");
     const db = getDatabase();
     if (!await admit(db, request)) return error(429, "temporarily_unavailable");
@@ -165,7 +165,15 @@ export async function issuerRequest(request: Request, getDatabase: () => Databas
     if (endpoint === "authorize") {
       if (!get && request.headers.get("origin") !== config.origin) return error(403, "access_denied");
       const session = webSecret && await authService(db).authenticatedSession(webSecret, "web");
-      if (!session) return html('<h1>Sign in to Minuform</h1><p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
+      if (!session) {
+        const resume = Buffer.from(params.toString()).toString("base64url");
+        if (get && config.pinned && resume.length <= 3000) {
+          return html(`<h1>Sign in to Minuform</h1><form method="post" action="/api/v1/auth/google/start">
+            <input type="hidden" name="agent_consent" value="${resume}">
+            <button>Sign in with Google</button></form>`, 401);
+        }
+        return html('<h1>Sign in to Minuform</h1><p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
+      }
       return await (get ? consent : decide)(db, config, session.sessionId, params);
     }
     if (params.get("client_id") !== config.client || params.has("client_secret")) return error(400, "invalid_client");
