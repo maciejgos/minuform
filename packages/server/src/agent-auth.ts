@@ -9,7 +9,7 @@ export const digest = (secret: string) => createHash("sha256").update(secret).di
 export function agentConfig(env: NodeJS.ProcessEnv) {
   // Hosted activation requires a separate reviewed source change.
   if (env.VERCEL === "1" || env.VERCEL_ENV ||
-      (env.NODE_ENV !== "development" && env.NODE_ENV !== "test")) return;
+      (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test")) return;
   const { MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: client, AGENT_REDIRECT_URI: redirect } = env;
   if (!origin || !client || !redirect) return;
   const pinned = client === chatGPT.client && redirect === chatGPT.redirect;
