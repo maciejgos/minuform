@@ -11,10 +11,10 @@ import { issuerRequest, discovery } from "../src/agent-issuer.ts";
 import { chatGPT } from "../src/chatgpt-client.ts";
 import { digest } from "../src/agent-auth.ts";
 
-test("production defaults to disabled before database access", async () => {
-  const origin = "https://synthetic.example";
+test("hosted production ignores full pilot configuration before database access", async () => {
+  const origin = "https://minuform.vercel.app";
   Object.assign(process.env, { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production", MINUFORM_PUBLIC_ORIGIN: origin,
-    AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: "https://client.example/callback" });
+    AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect, AGENT_CHATGPT_PROJECTS: "enabled" });
   let attempts = 0;
   const unavailable = () => { attempts++; throw new Error("unexpected database access"); };
   assert.equal(discovery(new Request(origin)).status, 503);
@@ -27,13 +27,15 @@ test("production defaults to disabled before database access", async () => {
     assert.equal((await issuerRequest(new Request(origin + "/oauth/" + endpoint), unavailable, endpoint)).status, 503);
   }
   assert.equal(attempts, 0);
+  delete process.env.VERCEL_ENV;
+  delete process.env.VERCEL;
 });
 
 test("agent REST and stateless MCP share live scoped authorization and a read-only boundary", async t => {
   const origin = "https://synthetic.example";
   const redirect = "https://client.example/callback";
   const forwarded = { "x-vercel-forwarded-for": randomUUID() };
-  Object.assign(process.env, { NODE_ENV: "test", VERCEL: "1", MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: redirect });
+  Object.assign(process.env, { NODE_ENV: "test", MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: redirect });
   const { db, close } = connectDatabase(process.env.DATABASE_URL!);
   const auth = authService(db);
   const accounts: { userId: string; workspaceId: string }[] = [];
@@ -221,22 +223,10 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
   assert.equal((await call({}, op)).status, 401);
 });
 
-test("production pilot pins ChatGPT metadata, issuer, callback and projects-only MCP", async t => {
-  const origin = "https://minuform.vercel.app";
-  Object.assign(process.env, { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production", MINUFORM_PUBLIC_ORIGIN: origin,
-    AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect, AGENT_CHATGPT_PROJECTS: "off" });
-  assert.equal(discovery(new Request(origin)).status, 503);
-  process.env.AGENT_CHATGPT_PROJECTS = "enabled";
-  for (const key of ["AGENT_REDIRECT_URI", "AGENT_CLIENT_ID", "MINUFORM_PUBLIC_ORIGIN"]) {
-    const original = process.env[key]!;
-    process.env[key] += "/other";
-    assert.equal(discovery(new Request(origin)).status, 503);
-    process.env[key] = original;
-  }
-  process.env.VERCEL_ENV = "preview";
-  assert.equal(discovery(new Request(origin)).status, 503);
-  process.env.VERCEL_ENV = "production";
-  assert.equal(discovery(new Request("https://alias.example")).status, 503);
+test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only MCP", async t => {
+  const origin = "https://synthetic.example";
+  Object.assign(process.env, { NODE_ENV: "test", MINUFORM_PUBLIC_ORIGIN: origin,
+    AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect });
   const server = await discovery(new Request(origin)).json();
   assert.equal(server.issuer, origin);
   assert.equal(server.authorization_response_iss_parameter_supported, true);

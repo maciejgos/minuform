@@ -6,16 +6,13 @@ import { agentGrants as grants, agentLimits, agentUsage, sessions, workspaces } 
 
 export const digest = (secret: string) => createHash("sha256").update(secret).digest("base64url");
 
-export function agentConfig(env: NodeJS.ProcessEnv, request: Request) {
+export function agentConfig(env: NodeJS.ProcessEnv) {
+  // Hosted activation requires a separate reviewed source change.
+  if (env.VERCEL === "1" || env.VERCEL_ENV ||
+      (env.NODE_ENV !== "development" && env.NODE_ENV !== "test")) return;
   const { MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: client, AGENT_REDIRECT_URI: redirect } = env;
   if (!origin || !client || !redirect) return;
   const pinned = client === chatGPT.client && redirect === chatGPT.redirect;
-  if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") {
-    if (env.VERCEL === "1" && env.VERCEL_ENV !== "production") return;
-    const host = request.headers.get("host") ?? new URL(request.url).host;
-    if (host !== "minuform.vercel.app") return;
-    if (!pinned || origin !== "https://minuform.vercel.app" || env.AGENT_CHATGPT_PROJECTS !== "enabled") return;
-  }
   if (!pinned && !/^[a-zA-Z0-9._-]{1,100}$/.test(client)) return;
   const uri = new URL(redirect);
   if (new URL(origin).origin !== origin || !origin.startsWith("https://") || uri.protocol !== "https:" ||

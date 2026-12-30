@@ -16,8 +16,8 @@ const validScopes = (scopes?: string[]) => !!scopes?.length && scopes.every(scop
 const resources = (config: Config) => config.pinned ? [config.origin + "/mcp"] : [config.origin + "/mcp", config.origin + "/api/v1/agent"];
 type Grant = typeof grants.$inferSelect;
 
-export function discovery(request: Request) {
-  const config = agentConfig(process.env, request);
+export function discovery(_request: Request) {
+  const config = agentConfig(process.env);
   if (!config) return error(503, "temporarily_unavailable");
   const issuer = config.origin;
   return Response.json({ issuer, authorization_response_iss_parameter_supported: true,
@@ -150,7 +150,7 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
 
 export async function issuerRequest(request: Request, getDatabase: () => Database, endpoint: string, webSecret?: string) {
   try {
-    const config = agentConfig(process.env, request);
+    const config = agentConfig(process.env);
     if (!config) return error(503, "temporarily_unavailable");
     const db = getDatabase();
     if (!await admit(db, request)) return error(429, "temporarily_unavailable");
