@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import test from "node:test";
 import { release } from "./release.mjs";
 import { connection, evidence } from "./migrate.mjs";
@@ -99,3 +103,68 @@ for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "po
     }
   });
 }
+
+test("private operator CLI checks the exact clean checkout and receipt before connecting", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "minuform-operator-"));
+  const repo = join(tmp, "repo");
+  mkdirSync(join(repo, "scripts/release"), { recursive: true });
+  mkdirSync(join(repo, "packages/server"), { recursive: true });
+  const git = (...args) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  try {
+    cpSync("scripts/release/migrate.mjs", join(repo, "scripts/release/migrate.mjs"));
+    cpSync("packages/server/drizzle", join(repo, "packages/server/drizzle"), { recursive: true });
+    symlinkSync(resolve("node_modules"), join(repo, "node_modules"));
+    writeFileSync(join(repo, ".gitignore"), "node_modules\n");
+    git("init", "-q");
+    git("add", ".");
+    git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.test", "commit", "-qm", "Fixture");
+    const head = git("rev-parse", "HEAD");
+    const now = Date.now();
+    const source = "b".repeat(20);
+    const host = "aws-0-us-east-1.pooler.supabase.com";
+    const receipt = { sha: head, source, system: "123", destination: "local:" + "c".repeat(32),
+      destinationKind: "isolated-local-postgres", verified: true, backupId: "snap", restoreId: "test",
+      backupAt: new Date(now - 2000), restoredAt: new Date(now - 1000) };
+    const env = { PATH: process.env.PATH, REVIEWED_RELEASE_SHA: head, DB_REF: source, DB_SYSTEM_ID: "123",
+      DB_ROLE: "release_maint", DB_POOLER_HOST: host, RESTORE_RECEIPT: JSON.stringify(receipt),
+      RELEASE_DB_SESSION_URL: `postgresql://release_maint.${source}:fixture@${host}:5432/postgres` };
+    const hook = join(tmp, "block-database.mjs");
+    const marker = join(tmp, "connection-attempted");
+    writeFileSync(hook, `import pg from ${JSON.stringify(pathToFileURL(resolve("node_modules/pg/esm/index.mjs")).href)};
+      import { writeFileSync } from "node:fs";
+      pg.Client.prototype.connect = function () {
+        writeFileSync(${JSON.stringify(marker)}, JSON.stringify(this.ssl));
+        throw new Error("fixture stops before network access");
+      };`);
+    const run = (patch = {}, cwd = repo) => spawnSync(process.execPath,
+      ["--import", hook, join(repo, "scripts/release/migrate.mjs"), "--private"],
+      { cwd, env: { ...env, ...patch }, encoding: "utf8" });
+
+    for (const patch of [
+      { CI: "true" },
+      { REVIEWED_RELEASE_SHA: sha },
+      { RESTORE_RECEIPT: "" },
+      { RESTORE_RECEIPT: JSON.stringify({ ...receipt, sha }) },
+      { RESTORE_RECEIPT: JSON.stringify({ ...receipt, backupAt: new Date(now - 90000000) }) },
+      { RELEASE_DB_SESSION_URL: env.RELEASE_DB_SESSION_URL.replace(":5432", ":6543") },
+    ]) {
+      assert.equal(run(patch).status, 1);
+      assert.equal(existsSync(marker), false);
+    }
+    assert.equal(run({}, tmp).status, 1);
+    writeFileSync(join(repo, "unexpected.txt"), "dirty");
+    assert.equal(run().status, 1);
+    unlinkSync(join(repo, "unexpected.txt"));
+    const tracked = "scripts/release/migrate.mjs";
+    git("update-index", "--assume-unchanged", tracked);
+    assert.equal(run().status, 1);
+    git("update-index", "--no-assume-unchanged", tracked);
+    assert.equal(existsSync(marker), false);
+
+    const admitted = run();
+    assert.equal(admitted.status, 1);
+    assert.match(admitted.stderr, /^Schema gate failed/);
+    assert.deepEqual(JSON.parse(readFileSync(marker)), { rejectUnauthorized: true, servername: host });
+    assert.doesNotMatch(admitted.stderr, /fixture|supabase|release_maint/);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});

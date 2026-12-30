@@ -13,6 +13,18 @@ In Settings → Environments → **production**, allow only the selected branch 
 
 For each run Mac must personally select **Review deployments → production → Approve and deploy** after matching the exact main SHA to successful CI, specialist evidence, the approved tree, target and applicable recovery evidence. If merging changes the SHA, have specialists verify and record the resulting main SHA before approving production. Any tree difference requires fresh review. Never delegate this click to an agent. GitHub cannot distinguish Mac from automation acting with his identity. Keep approval-capable credentials and sessions out of automation and revoke delegated deployment approval access before arming. If that separation or the required protections cannot be established, stay disarmed.
 
+## Private operator migration with Git delivery
+
+Keep the production pilot switch off and keep existing Vercel Git delivery. On the approved private maintenance device, verify the current main release commit against GitHub and the passing review and CI evidence. Check out that exact commit in a fresh, clean checkout at the repository root. Use Node 24 and install the locked dependencies with `npm ci --ignore-scripts` before supplying database secrets. Keep private inputs out of tracked or untracked checkout files, command history and CI.
+
+Set `REVIEWED_RELEASE_SHA` to the independently verified full release commit. Supply the database inputs and verified restore receipt below through the approved private secret mechanism. Bind the receipt to that same full SHA. Run:
+
+```sh
+node scripts/release/migrate.mjs --private
+```
+
+The command checks the checkout, receipt and migration digest before connecting. It rechecks them under the ledger lock before writing. The same receipt is required on a verification replay. This command checks local identity against the supplied reviewed SHA. The operator verifies review, CI and the intended main commit separately. CI, Vercel, direct URLs, transaction pooler URLs and non-dedicated logins are rejected. The command can only verify or apply the pinned additive expansion. It reports a redacted failure on a mismatch. Keep the pilot disabled if any check fails. Verify runtime access, rollback readiness and registration separately before enabling.
+
 ## One-time cutover from the desktop
 
 Require a separate owner-approved change window. Keep the existing application serving traffic. Do not merge any schema-dependent feature until the first gated production run succeeds.
@@ -37,7 +49,7 @@ To abandon setup, disarm, drain jobs, inspect pending deployments and keep the f
 - In Supabase Dashboard → Connect → **Session pooler**, copy the exact shared pooler hostname into `DB_POOLER_HOST`. Use port 5432 and database postgres. Set `DB_REF` from the project inventory and `DB_ROLE` to a dedicated maintenance login. Put a URL of the form `postgresql://<role>.<ref>:<encoded-password>@<pooler-host>:5432/postgres` in `RELEASE_DB_SESSION_URL`. The script requires exact matches and verified TLS with hostname checking. Set `DATABASE_CA_CERT` only if the verified pooler trust chain needs a separately trusted CA. The script refuses transaction mode, direct URLs and URL options. The app's own connection settings stay in Vercel.
 - Pin `DB_SYSTEM_ID` from a trusted owner-managed connection to the intended instance. In the transaction, the release checks the system identifier from `pg_control_system()`, database, session user and current role. The login needs catalog access, schema usage/create, ledger read/lock/insert, sequence access and REFERENCES on users and sessions. Rehearse permissions with this role. Forbid untrusted CREATE on public. If the pooler, catalog permission or required grants cannot be confirmed, leave disarmed.
 - Free provides manual logical backups. Before a schema change, Mac must designate an approved operator and private maintenance device with encrypted storage. Use the provider's [backup and restore guide](https://supabase.com/docs/guides/platform/migrating-within-supabase/backup-restore) to capture the required roles, schema and data using the approved maintenance connection. Restore into a throwaway local PostgreSQL instance with compatible versions and extensions, no external traffic or production credentials. Verify the ledger, schema and application recovery in that isolated restore. Confirm provider-specific dependencies are recoverable. If that environment cannot validate the required recovery, leave disarmed. Keep the encrypted backup and audit records under owner control. Never use GitHub-hosted runners, repository, artifacts, logs or public storage for backup or restore data.
-- `RESTORE_RECEIPT` is an owner attestation. Generate a unique random 32-hex ID for the isolated restore and record it with the backup and restore evidence privately. Mac checks the evidence and enters the receipt in GitHub → Settings → Environments → production → Environment secrets before approving the candidate. CI never handles the backup itself.
+- `RESTORE_RECEIPT` is an owner attestation. Generate a unique random 32-hex ID for the isolated restore and record it with the backup and restore evidence privately. Mac checks the evidence before approving the candidate. Use the approved private secret mechanism for the private command or the protected GitHub production environment for the gated CI path. CI never handles the backup itself.
 
 ```json
 {

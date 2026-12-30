@@ -1,3 +1,6 @@
+import { execFileSync } from "node:child_process";
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import pg from "pg";
@@ -40,9 +43,31 @@ export function evidence(env, now = Date.now()) {
     a.verified === true && now - backup <= 86400000 && backup < restored && restored <= now);
 }
 
-export async function expand(client, target, beforeWrite) {
+function approvedMigrations() {
   const migrations = readMigrationFiles({ migrationsFolder: "packages/server/drizzle" });
   requireSafe(createHash("sha256").update(JSON.stringify(migrations)).digest("hex") === approved);
+  return migrations;
+}
+
+export function privateGate(env) {
+  const sha = env.REVIEWED_RELEASE_SHA;
+  requireSafe(!env.CI && !env.GITHUB_ACTIONS && !env.VERCEL && /^[a-f0-9]{40}$/.test(sha ?? ""));
+  const root = realpathSync(fileURLToPath(new URL("../..", import.meta.url)));
+  requireSafe(realpathSync(process.cwd()) === root);
+  const gitEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
+  const git = (...args) => execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
+    cwd: root, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  requireSafe(realpathSync(git("rev-parse", "--show-toplevel").trim()) === root &&
+    git("rev-parse", "HEAD").trim() === sha &&
+    !git("ls-files", "-v", "-z").split("\0").some(entry => /^[a-zS] /.test(entry)) &&
+    git("status", "--porcelain=v1", "--untracked-files=all", "-z") === "");
+  evidence({ ...env, GITHUB_SHA: sha });
+  approvedMigrations();
+}
+
+export async function expand(client, target, beforeWrite) {
+  const migrations = approvedMigrations();
   await client.query("BEGIN");
   try {
     await client.query("SET LOCAL lock_timeout='3s'; SET LOCAL statement_timeout='15s'; SET LOCAL search_path=public, pg_temp");
@@ -138,15 +163,20 @@ export async function expand(client, target, beforeWrite) {
 if (import.meta.main) {
   const env = process.env;
   try {
-    const { current } = await import("./release.mjs");
-    await current();
+    const args = process.argv.slice(2);
+    requireSafe(args.length === 0 || (args.length === 1 && args[0] === "--private"));
+    const privateMode = args.length === 1;
+    const preflight = privateMode
+      ? () => privateGate(env)
+      : (await import("./release.mjs")).current;
+    await preflight();
     const client = new pg.Client(connection(env));
     client.on("error", () => { process.exitCode = 1; });
     await client.connect();
     try {
       await expand(client, { system: env.DB_SYSTEM_ID, database: "postgres", role: env.DB_ROLE }, async () => {
-        evidence(env);
-        await current();
+        if (!privateMode) evidence(env);
+        await preflight();
       });
     } finally { await client.end(); }
     console.log("Approved schema verified");
