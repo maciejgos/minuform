@@ -1,4 +1,4 @@
-export async function boundedText(request: Request) {
+export async function boundedText(request: Request | Response) {
   const reader = request.body?.getReader();
   if (!reader) return;
   const bytes = new Uint8Array(32768);

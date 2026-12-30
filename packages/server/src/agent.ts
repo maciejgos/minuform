@@ -1,3 +1,4 @@
+import { chatGPT } from "./chatgpt-client.ts";
 import { boundedText } from "./agent-body.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -13,11 +14,11 @@ const headers = { "Cache-Control": "no-store" };
 const fail = (status: number, extra = {}) => Response.json({ error: status }, { status, headers: { ...headers, ...extra } });
 type Path = "/mcp" | "/api/v1/agent";
 
-export function metadata(path: Path) {
+export function metadata(path: Path, _request: Request) {
   const config = agentConfig(process.env);
-  if (!config) return fail(503);
+  if (!config || (config.pinned && path !== "/mcp")) return fail(503);
   return Response.json({ resource: config.origin + path, authorization_servers: [config.origin],
-    bearer_methods_supported: ["header"], scopes_supported: scopes }, { headers });
+    bearer_methods_supported: ["header"], scopes_supported: config.pinned ? [chatGPT.scope] : scopes }, { headers });
 }
 
 async function bodyOf(request: Request) {
@@ -28,7 +29,7 @@ async function bodyOf(request: Request) {
 export async function agentRequest(request: Request, getDatabase: () => Database, path: Path, operation?: string) {
   try {
     const config = agentConfig(process.env);
-    if (!config) return fail(503);
+    if (!config || (config.pinned && path !== "/mcp")) return fail(503);
     if (request.headers.has("origin") && request.headers.get("origin") !== config.origin) return fail(403);
     const db = getDatabase();
     if (!await admit(db, request)) return fail(429, { "Retry-After": "60" });
@@ -42,7 +43,7 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     const permitted = names.filter(name => grant.scopes.has(operations[name][0]));
     const target = path === "/mcp" ? body.method === "tools/call" ? body.params?.name : undefined : operation;
     if (target !== undefined && !permitted.includes(target)) {
-      if (!names.includes(target)) return fail(404);
+      if (config.pinned || !names.includes(target)) return fail(404);
       return fail(403, { "WWW-Authenticate": challenge + ', error="insufficient_scope", scope="' + operations[target as Operation][0] + '"' });
     }
     const invoke = (name: Operation, input: unknown) => db.transaction(tx =>

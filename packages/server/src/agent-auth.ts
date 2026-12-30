@@ -1,3 +1,4 @@
+import { chatGPT } from "./chatgpt-client.ts";
 import { createHash } from "node:crypto";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
 import type { Database } from "./database.ts";
@@ -6,15 +7,17 @@ import { agentGrants as grants, agentLimits, agentUsage, sessions, workspaces } 
 export const digest = (secret: string) => createHash("sha256").update(secret).digest("base64url");
 
 export function agentConfig(env: NodeJS.ProcessEnv) {
-  // MF-21 ships dormant. Next.js fixes NODE_ENV at build time, so deployed
-  // builds stay disabled even if a client registration is already present.
-  if (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test") return;
+  // Hosted activation requires a separate reviewed source change.
+  if (env.VERCEL === "1" || env.VERCEL_ENV ||
+      (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test")) return;
   const { MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: client, AGENT_REDIRECT_URI: redirect } = env;
-  if (!origin || !client || !redirect || !/^[a-zA-Z0-9._-]{1,100}$/.test(client)) return;
+  if (!origin || !client || !redirect) return;
+  const pinned = client === chatGPT.client && redirect === chatGPT.redirect;
+  if (!pinned && !/^[a-zA-Z0-9._-]{1,100}$/.test(client)) return;
   const uri = new URL(redirect);
   if (new URL(origin).origin !== origin || !origin.startsWith("https://") || uri.protocol !== "https:" ||
       uri.username || uri.password || uri.search || uri.hash || uri.href !== redirect || /[?#]/.test(redirect)) return;
-  return { origin, client, redirect };
+  return { origin, client, redirect, pinned };
 }
 export type Config = NonNullable<ReturnType<typeof agentConfig>>;
 
@@ -44,7 +47,7 @@ export async function authorizeAgent(db: Database, config: Config, resource: str
     .innerJoin(workspaces, eq(sessions.userId, workspaces.ownerId))
     .where(and(eq(grants.tokenHash, digest(token)), registered(config), eq(grants.resource, resource),
       gt(grants.expiresAt, sql`now()`), liveSession()));
-  if (!owner) return 401;
+  if (!owner || (config.pinned && (owner.scope.length !== 1 || owner.scope[0] !== chatGPT.scope))) return 401;
   const minute = sql`date_trunc('minute', now())`;
   const [allowed] = await db.insert(agentUsage).values({ userId: owner.userId, minute, calls: 1 })
     .onConflictDoUpdate({ target: agentUsage.userId, set: {

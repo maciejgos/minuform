@@ -1,3 +1,4 @@
+import { chatGPT, checkChatGPTClient } from "./chatgpt-client.ts";
 import { randomUUID } from "node:crypto";
 import OAuth from "@node-oauth/oauth2-server";
 import { and, eq, gt, lt, sql } from "drizzle-orm";
@@ -12,18 +13,19 @@ const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" 
 const error = (status = 400, error = "invalid_request") => Response.json({ error }, { status, headers });
 const permissions = new Map<string, string>(Object.values(operations).map(([scope, , description]) => [scope, description]));
 const validScopes = (scopes?: string[]) => !!scopes?.length && scopes.every(scope => permissions.has(scope));
-const resources = (config: Config) => [config.origin + "/mcp", config.origin + "/api/v1/agent"];
+const resources = (config: Config) => config.pinned ? [config.origin + "/mcp"] : [config.origin + "/mcp", config.origin + "/api/v1/agent"];
 type Grant = typeof grants.$inferSelect;
 
-export function discovery() {
+export function discovery(_request: Request) {
   const config = agentConfig(process.env);
   if (!config) return error(503, "temporarily_unavailable");
   const issuer = config.origin;
-  return Response.json({ issuer, authorization_endpoint: issuer + "/oauth/authorize",
+  return Response.json({ issuer, authorization_response_iss_parameter_supported: true,
+    client_id_metadata_document_supported: config.pinned, authorization_endpoint: issuer + "/oauth/authorize",
     token_endpoint: issuer + "/oauth/token", revocation_endpoint: issuer + "/oauth/revoke",
     response_types_supported: ["code"], grant_types_supported: ["authorization_code"],
     token_endpoint_auth_methods_supported: ["none"], revocation_endpoint_auth_methods_supported: ["none"],
-    code_challenge_methods_supported: ["S256"], scopes_supported: [...permissions.keys()] }, { headers });
+    code_challenge_methods_supported: ["S256"], scopes_supported: config.pinned ? [chatGPT.scope] : [...permissions.keys()] }, { headers });
 }
 
 // Authorization and exchange each hold the corresponding grant row lock.
@@ -75,6 +77,8 @@ async function consent(db: Database, config: Config, sessionId: string, params: 
     code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(code_challenge ?? "") ||
     !state || !/^[ -~]{1,1024}$/.test(state) || !resources(config).includes(resource)) return error();
   if (!validScopes(scopes) || new Set(scopes).size !== scopes.length) return error(400, "invalid_scope");
+  if (config.pinned && scope !== chatGPT.scope) return error(400, "invalid_scope");
+  if (config.pinned && !await checkChatGPTClient()) return error(503, "temporarily_unavailable");
   const handle = randomSecret();
   await db.delete(grants).where(lt(grants.expiresAt, sql`now()`));
   await db.insert(grants).values({ id: randomUUID(), sessionId, clientId: client_id, redirectUri: redirect_uri,
@@ -99,6 +103,7 @@ async function decide(db: Database, config: Config, sessionId: string, params: U
     if (!grant || !resources(config).includes(grant.resource)) return error();
     const redirect = new URL(config.redirect);
     redirect.searchParams.set("state", grant.state);
+    redirect.searchParams.set("iss", config.origin);
     if (decision === "deny") {
       await tx.delete(grants).where(eq(grants.id, grant.id));
       redirect.searchParams.set("error", "access_denied");
@@ -121,7 +126,9 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
     const [row] = await tx.select({ grant: grants }).from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
       .where(and(eq(grants.codeHash, digest(body.code)), registered(config), eq(grants.resource, body.resource),
         liveSession(), gt(grants.expiresAt, sql`now()`))).for("update", { of: grants });
-    if (!row) return error(400, "invalid_grant");
+    if (!row || (config.pinned && (row.grant.scope.length !== 1 || row.grant.scope[0] !== chatGPT.scope))) {
+      return error(400, "invalid_grant");
+    }
     if (row.grant.consumed) {
       await tx.delete(grants).where(eq(grants.id, row.grant.id));
       return error(400, "invalid_grant");
