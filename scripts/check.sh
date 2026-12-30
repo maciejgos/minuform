@@ -18,6 +18,10 @@ if [[ "$mode" != native ]]; then
   : "${DATABASE_URL_UNPOOLED:?Set DATABASE_URL_UNPOOLED to the direct URL for that test database}"
   export DATABASE_URL DATABASE_URL_UNPOOLED
 
+  node --test scripts/release/release.test.mjs
+  if [[ "${GITHUB_ACTIONS:-}" == true || "${TEST_RELEASE_DB:-}" == true ]]; then
+    node --test scripts/release/database.test.mjs
+  fi
   npm run typecheck
   npm run build
   ./node_modules/.bin/tsc -p test/ui/tsconfig.json
@@ -37,6 +41,7 @@ if [[ "$mode" != native ]]; then
   curl --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 --fail --silent --show-error \
     "$TIMER_TEST_ORIGIN/api/v1/openapi" >/dev/null
   kill -0 "$web_pid"
+  node --input-type=module -e 'import { smoke } from "./scripts/release/release.mjs"; await smoke("127.0.0.1:3000", {}, "http")'
   node --test --test-concurrency=1 packages/server/test/*.test.ts
   cleanup_web
   trap - EXIT
