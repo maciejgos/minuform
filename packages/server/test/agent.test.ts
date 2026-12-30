@@ -8,17 +8,18 @@ import { catalogService } from "../src/catalog.ts";
 import { connectDatabase } from "../src/database.ts";
 import { agentGrants, agentUsage, users, workspaces } from "../src/schema.ts";
 import { issuerRequest, discovery } from "../src/agent-issuer.ts";
+import { chatGPT } from "../src/chatgpt-client.ts";
 import { digest } from "../src/agent-auth.ts";
 
-test("production release disables every agent endpoint before database access", async () => {
-  const origin = "https://synthetic.example";
-  Object.assign(process.env, { NODE_ENV: "production", MINUFORM_PUBLIC_ORIGIN: origin,
-    AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: "https://client.example/callback" });
+test("hosted production ignores full pilot configuration before database access", async () => {
+  const origin = "https://minuform.vercel.app";
+  Object.assign(process.env, { NODE_ENV: "production", VERCEL: "1", VERCEL_ENV: "production", MINUFORM_PUBLIC_ORIGIN: origin,
+    AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect, AGENT_CHATGPT_PROJECTS: "enabled" });
   let attempts = 0;
   const unavailable = () => { attempts++; throw new Error("unexpected database access"); };
-  assert.equal(discovery().status, 503);
+  assert.equal(discovery(new Request(origin)).status, 503);
   for (const path of ["/mcp", "/api/v1/agent"] as const) {
-    assert.equal(metadata(path).status, 503);
+    assert.equal(metadata(path, new Request(origin)).status, 503);
     const request = new Request(origin + path, { method: "POST" });
     assert.equal((await agentRequest(request, unavailable, path, "list_trackable_projects")).status, 503);
   }
@@ -26,13 +27,15 @@ test("production release disables every agent endpoint before database access", 
     assert.equal((await issuerRequest(new Request(origin + "/oauth/" + endpoint), unavailable, endpoint)).status, 503);
   }
   assert.equal(attempts, 0);
+  delete process.env.VERCEL_ENV;
+  delete process.env.VERCEL;
 });
 
 test("agent REST and stateless MCP share live scoped authorization and a read-only boundary", async t => {
   const origin = "https://synthetic.example";
   const redirect = "https://client.example/callback";
   const forwarded = { "x-vercel-forwarded-for": randomUUID() };
-  Object.assign(process.env, { NODE_ENV: "test", VERCEL: "1", MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: redirect });
+  Object.assign(process.env, { NODE_ENV: "test", MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: "test", AGENT_REDIRECT_URI: redirect });
   const { db, close } = connectDatabase(process.env.DATABASE_URL!);
   const auth = authService(db);
   const accounts: { userId: string; workspaceId: string }[] = [];
@@ -76,6 +79,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
     assert.equal(response.status, 303);
     assert.equal((await post("authorize", fields, account.secret)).status, 400);
     const location = new URL(response.headers.get("location")!);
+    assert.equal(location.searchParams.get("iss"), origin);
     assert.ok(location.searchParams.get("state") === state);
     const code = location.searchParams.get("code");
     assert.ok(code);
@@ -88,7 +92,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
     assert.ok(body.access_token && !body.refresh_token);
     return "Bearer " + body.access_token;
   }
-  assert.deepEqual((await discovery().json()).code_challenge_methods_supported, ["S256"]);
+  assert.deepEqual((await discovery(new Request(origin)).json()).code_challenge_methods_supported, ["S256"]);
   const params = { client_id: "test", redirect_uri: redirect, resource: origin + "/mcp", response_type: "code",
     state: randomSecret(), scope: "projects:read", code_challenge: digest(randomSecret()), code_challenge_method: "S256" };
   const begin = (args: Record<string, string>) => new Request(origin + "/oauth/authorize?" + new URLSearchParams(args), { headers: forwarded });
@@ -102,6 +106,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
   assert.ok(handle);
   const refusal = await post("authorize", { consent: handle, decision: "deny" }, a.secret);
   const refused = new URL(refusal.headers.get("location")!).searchParams;
+  assert.equal(refused.get("iss"), origin);
   assert.ok(!refused.has("code") && refused.get("error") === "access_denied");
   assert.equal((await post("authorize", { consent: handle, decision: "allow" }, a.secret)).status, 400);
   const stale = await codeFor(a);
@@ -127,7 +132,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
   };
   const op = "list_trackable_projects";
   const rpc = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: op, arguments: {} } };
-  assert.deepEqual((await metadata("/mcp").json()).authorization_servers, [origin]);
+  assert.deepEqual((await metadata("/mcp", new Request(origin)).json()).authorization_servers, [origin]);
   for (const header of ["", "Bearer " + a.secret, "Bearer mfa_" + "a".repeat(39), "Bearer x.y.z"]) {
     assert.equal((await call(rpc, undefined, header)).status, 401);
   }
@@ -216,4 +221,102 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
   await db.delete(users).where(eq(users.id, a.userId));
   await create(a.subject);
   assert.equal((await call({}, op)).status, 401);
+});
+
+test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only MCP", async t => {
+  const origin = "https://synthetic.example";
+  Object.assign(process.env, { NODE_ENV: "test", MINUFORM_PUBLIC_ORIGIN: origin,
+    AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect });
+  const server = await discovery(new Request(origin)).json();
+  assert.equal(server.issuer, origin);
+  assert.equal(server.authorization_response_iss_parameter_supported, true);
+  assert.equal(server.client_id_metadata_document_supported, true);
+  assert.deepEqual(server.scopes_supported, ["projects:read"]);
+  assert.deepEqual((await metadata("/mcp", new Request(origin)).json()).authorization_servers, [origin]);
+  assert.equal(metadata("/api/v1/agent", new Request(origin)).status, 503);
+
+  const { db, close } = connectDatabase(process.env.DATABASE_URL!);
+  const auth = authService(db);
+  const { secret } = await auth.complete("https://accounts.google.com", randomUUID(), null);
+  const account = await auth.current(secret, "web");
+  assert.ok(account);
+  t.after(async () => {
+    try {
+      await db.delete(workspaces).where(eq(workspaces.id, account.workspaceId));
+      await db.delete(users).where(eq(users.id, account.userId));
+    } finally { await close(); }
+  });
+  let attempts = 0;
+  const rest = await agentRequest(new Request(origin + "/api/v1/agent/list_trackable_projects"), () => {
+    attempts++;
+    return db;
+  }, "/api/v1/agent", "list_trackable_projects");
+  assert.equal(rest.status, 503);
+  assert.equal(attempts, 0);
+  const headers = { origin, "x-vercel-forwarded-for": randomUUID() };
+  const verifier = randomSecret();
+  const registration = { client_id: chatGPT.client, redirect_uri: chatGPT.redirect, resource: origin + "/mcp" };
+  const params = { ...registration, state: randomSecret(), scope: "projects:read", response_type: "code",
+    code_challenge: digest(verifier), code_challenge_method: "S256" };
+  const begin = (change = {}) => issuerRequest(new Request(origin + "/oauth/authorize?" +
+    new URLSearchParams({ ...params, ...change }), { headers }), () => db, "authorize", secret);
+  const post = (endpoint: string, body: Record<string, string>) => issuerRequest(new Request(origin + "/oauth/" + endpoint,
+    { headers, method: "POST", body: new URLSearchParams(body) }), () => db, endpoint, secret);
+  const document = { client_id: chatGPT.client, redirect_uris: [chatGPT.redirect], token_endpoint_auth_methods_supported: ["none"],
+    grant_types: ["authorization_code"], response_types: ["code"] };
+  let published = {};
+  const lookup = t.mock.method(globalThis, "fetch", async (url: string, init: RequestInit) => {
+    assert.equal(url, chatGPT.client);
+    assert.equal(init.redirect, "error");
+    assert.equal(init.credentials, "omit");
+    return Response.json(published);
+  });
+  for (const change of [{ client_id: "https://other.example/client.json" }, { redirect_uri: chatGPT.redirect + "/other" },
+    { resource: origin + "/api/v1/agent" }, { scope: "projects:read csv:read" }]) {
+    assert.equal((await begin(change)).status, 400);
+  }
+  assert.equal(lookup.mock.callCount(), 0);
+  for (const change of [{ client_id: "other" }, { redirect_uris: [] }, { token_endpoint_auth_methods_supported: ["private_key_jwt"] }]) {
+    published = { ...document, ...change };
+    assert.equal((await begin()).status, 503);
+  }
+  published = document;
+  for (const decision of ["deny", "allow"]) {
+    const page = await begin();
+    assert.equal(page.status, 200);
+    const consent = (await page.text()).match(/name="consent" value="([^"]+)"/)?.[1];
+    assert.ok(consent);
+    const redirect = await post("authorize", { decision, consent });
+    assert.equal(redirect.status, 303);
+    const destination = new URL(redirect.headers.get("location")!);
+    assert.equal(destination.origin + destination.pathname, chatGPT.redirect);
+    assert.equal(destination.searchParams.get("iss"), origin);
+    assert.ok(destination.searchParams.get("state") === params.state);
+    if (decision === "deny") {
+      assert.equal(destination.searchParams.get("error"), "access_denied");
+      assert.ok(!destination.searchParams.has("code"));
+      continue;
+    }
+    const code = destination.searchParams.get("code");
+    assert.ok(code);
+    const exchange = await post("token", { ...registration, code, grant_type: "authorization_code", code_verifier: verifier });
+    assert.equal(exchange.status, 200);
+    const token = (await exchange.json()).access_token;
+    const call = (name?: string) => agentRequest(new Request(origin + "/mcp", { method: "POST",
+      headers: { ...headers, authorization: "Bearer " + token, "content-type": "application/json",
+        accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: name ? "tools/call" : "tools/list",
+        params: name ? { name, arguments: {} } : {} }) }), () => db, "/mcp");
+    const tools = (await (await call()).json()).result.tools;
+    assert.deepEqual(tools.map((tool: {name: string}) => tool.name), ["list_trackable_projects"]);
+    assert.deepEqual((await (await call("list_trackable_projects")).json()).result.structuredContent, { projects: [] });
+    assert.equal((await call("export_csv")).status, 404);
+    const row = eq(agentGrants.tokenHash, digest(token));
+    await db.update(agentGrants).set({ scope: ["projects:read", "csv:read"] }).where(row);
+    assert.equal((await call("list_trackable_projects")).status, 401);
+    await db.update(agentGrants).set({ scope: ["projects:read"] }).where(row);
+    assert.equal((await call("list_trackable_projects")).status, 200);
+    assert.equal((await post("revoke", { client_id: chatGPT.client, token })).status, 200);
+    assert.equal((await call("list_trackable_projects")).status, 401);
+  }
 });

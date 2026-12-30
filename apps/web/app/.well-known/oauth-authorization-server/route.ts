@@ -1,2 +1,2 @@
 import { discovery } from "@minuform/server/agent-issuer";
-export function GET() { return discovery(); }
+export function GET(request: Request) { return discovery(request); }
