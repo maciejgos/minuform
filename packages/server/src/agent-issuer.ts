@@ -1,7 +1,7 @@
 import { chatGPT, checkChatGPTClient } from "./chatgpt-client.ts";
 import { randomUUID } from "node:crypto";
 import OAuth from "@node-oauth/oauth2-server";
-import { and, eq, gt, inArray, lt, notExists, or, sql } from "drizzle-orm";
+import { and, eq, exists, gt, inArray, lt, notExists, or, sql } from "drizzle-orm";
 import { admit, agentConfig, digest, liveSession, registered, type Config } from "./agent-auth.ts";
 import { accessSeconds, initialRefresh, rotateRefresh } from "./agent-refresh.ts";
 import { boundedText } from "./agent-body.ts";
@@ -17,6 +17,11 @@ const validScopes = (scopes?: string[]) => !!scopes?.length && scopes.every(scop
 const resources = (config: Config) => config.pinned ? [config.origin + "/mcp"] : [config.origin + "/mcp", config.origin + "/api/v1/agent"];
 type Grant = typeof grants.$inferSelect;
 
+// Legacy consent promised access only. Domain-separated hashes preserve that
+// promise through a deployment containing outstanding handles or codes.
+const refreshConsentHash = (handle: string) => digest("agent-refresh-consent:" + handle);
+const refreshCodeHash = (code: string) => digest("agent-refresh-code:" + code);
+
 export function discovery(request: Request) {
   const config = agentConfig(process.env, request);
   if (!config) return error(503, "temporarily_unavailable");
@@ -31,20 +36,21 @@ export function discovery(request: Request) {
 
 // Authorization and exchange each hold the corresponding grant row lock.
 // Only digests of consent handles, authorization codes and access tokens persist.
-function provider(db: Database, config: Config, grant: Grant) {
+function provider(db: Database, config: Config, grant: Grant, permitsRefresh: boolean) {
   const client = { id: config.client, grants: ["authorization_code"], redirectUris: [config.redirect] };
   const user = { id: grant.sessionId };
   const row = eq(grants.id, grant.id);
+  const codeHash = permitsRefresh ? refreshCodeHash : digest;
   const model: OAuth.AuthorizationCodeModel = {
     async getClient(id, secret) { return id === client.id && !secret ? client : false; },
     async validateScope(_user, _client, scopes) { return validScopes(scopes) ? scopes : false; },
     async saveAuthorizationCode(code) {
-      await db.update(grants).set({ codeHash: digest(code.authorizationCode), consentHash: null,
+      await db.update(grants).set({ codeHash: codeHash(code.authorizationCode), consentHash: null,
         expiresAt: code.expiresAt }).where(row);
       return { ...code, client, user };
     },
     async getAuthorizationCode(code) {
-      if (digest(code) !== grant.codeHash || grant.consumed) return false;
+      if (codeHash(code) !== grant.codeHash || grant.consumed) return false;
       return { authorizationCode: code, expiresAt: grant.expiresAt, redirectUri: config.redirect,
         codeChallenge: grant.challenge, codeChallengeMethod: "S256", scope: grant.scope, client, user };
     },
@@ -85,7 +91,7 @@ async function consent(db: Database, config: Config, sessionId: string, params: 
     notExists(db.select({ hash: refreshTokens.tokenHash }).from(refreshTokens)
       .where(and(eq(refreshTokens.grantId, grants.id), gt(refreshTokens.expiresAt, sql`now()`))))));
   await db.insert(grants).values({ id: randomUUID(), sessionId, clientId: client_id, redirectUri: redirect_uri,
-    resource, scope: scopes, challenge: code_challenge, state, consentHash: digest(handle),
+    resource, scope: scopes, challenge: code_challenge, state, consentHash: config.pinned ? refreshConsentHash(handle) : digest(handle),
     expiresAt: new Date(Date.now() + 300000) });
   // Only configured identifiers, validated scope labels and random base64url appear in HTML.
   return html(`<h1>Allow ${config.client} to access Minuform?</h1>
@@ -103,8 +109,12 @@ async function decide(db: Database, config: Config, sessionId: string, params: U
   const decision = params.get("decision");
   if (decision !== "allow" && decision !== "deny") return error();
   return db.transaction(async tx => {
+    const handle = params.get("consent") ?? "";
+    const versioned = config.pinned ? refreshConsentHash(handle) : undefined;
+    const legacy = eq(grants.consentHash, digest(handle));
     const [grant] = await tx.select().from(grants).where(and(registered(config), eq(grants.sessionId, sessionId),
-      eq(grants.consentHash, digest(params.get("consent") ?? "")), gt(grants.expiresAt, sql`now()`))).for("update");
+      versioned ? or(legacy, eq(grants.consentHash, versioned)) : legacy,
+      gt(grants.expiresAt, sql`now()`))).for("update");
     if (!grant || !resources(config).includes(grant.resource)) return error();
     const redirect = new URL(config.redirect);
     redirect.searchParams.set("state", grant.state);
@@ -115,7 +125,7 @@ async function decide(db: Database, config: Config, sessionId: string, params: U
     } else {
       const query = { client_id: config.client, redirect_uri: config.redirect, response_type: "code",
         scope: grant.scope.join(" "), state: grant.state, code_challenge: grant.challenge, code_challenge_method: "S256" };
-      const result = await provider(tx, config, grant).authorize(
+      const result = await provider(tx, config, grant, !!versioned && grant.consentHash === versioned).authorize(
         new OAuth.Request({ method: "GET", query, headers: {} }), new OAuth.Response());
       redirect.searchParams.set("code", result.authorizationCode);
     }
@@ -128,10 +138,15 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
   if (params.has("scope") || body.grant_type !== "authorization_code" || body.redirect_uri !== config.redirect ||
       !body.code || !body.code_verifier || !resources(config).includes(body.resource)) return error();
   return db.transaction(async tx => {
+    const versioned = config.pinned ? refreshCodeHash(body.code) : undefined;
+    const legacy = eq(grants.codeHash, digest(body.code));
+    const liveFamily = exists(tx.select({ hash: refreshTokens.tokenHash }).from(refreshTokens)
+      .where(and(eq(refreshTokens.grantId, grants.id), gt(refreshTokens.expiresAt, sql`now()`))));
     const [row] = await tx.select({ grant: grants, sessionEnd: sql<Date>`least(${sessions.expiresAt}, ${sessions.accessExpiresAt})`.mapWith(sessions.expiresAt) }).from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
-      .where(and(eq(grants.codeHash, digest(body.code)), registered(config), eq(grants.resource, body.resource),
+      .where(and(versioned ? or(legacy, eq(grants.codeHash, versioned)) : legacy, registered(config), eq(grants.resource, body.resource),
         config.pilotUser ? eq(sessions.userId, config.pilotUser) : undefined,
-        liveSession(), gt(grants.expiresAt, sql`now()`))).for("update", { of: [grants, sessions] });
+        liveSession(), or(gt(grants.expiresAt, sql`now()`), and(eq(grants.consumed, 1), liveFamily))))
+      .for("update", { of: [grants, sessions] });
     if (!row || (config.pinned && (row.grant.scope.length !== 1 || row.grant.scope[0] !== chatGPT.scope))) {
       return error(400, "invalid_grant");
     }
@@ -143,9 +158,10 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
       "content-type": "application/x-www-form-urlencoded", "content-length": String(params.toString().length),
     } });
     const response = new OAuth.Response();
+    const permitsRefresh = !!versioned && row.grant.codeHash === versioned;
     try {
-      await provider(tx, config, row.grant).token(request, response);
-      const refreshToken = config.pinned ? await initialRefresh(tx, row.grant.id, row.sessionEnd) : undefined;
+      await provider(tx, config, row.grant, permitsRefresh).token(request, response);
+      const refreshToken = permitsRefresh ? await initialRefresh(tx, row.grant.id, row.sessionEnd) : undefined;
       return Response.json(refreshToken ? { ...response.body, refresh_token: refreshToken } : response.body,
         { headers: { ...headers, Pragma: "no-cache" } });
     } catch (cause) {

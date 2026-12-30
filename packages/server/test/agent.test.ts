@@ -371,16 +371,30 @@ test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only 
     assert.equal((await refresh(winner.refresh_token)).status, 400);
     assert.equal((await refresh(refresh_token)).status, 400);
 
-    async function mint() {
+    async function mint(legacy?: "handle" | "code") {
       const page = await begin();
       const consent = (await page.text()).match(/name="consent" value="([^"]+)"/)?.[1];
       assert.ok(consent);
+      if (legacy === "handle") {
+        await db.update(agentGrants).set({ consentHash: digest(consent) })
+          .where(eq(agentGrants.consentHash, digest("agent-refresh-consent:" + consent)));
+      }
       const accepted = await post("authorize", { decision: "allow", consent });
       const code = new URL(accepted.headers.get("location")!).searchParams.get("code")!;
+      if (legacy === "code") {
+        await db.update(agentGrants).set({ codeHash: digest(code) })
+          .where(eq(agentGrants.codeHash, digest("agent-refresh-code:" + code)));
+      }
       const result = await post("token", { ...registration, code, grant_type: "authorization_code", code_verifier: verifier });
       assert.equal(result.status, 200);
-      return result.json();
+      return { ...await result.json(), code };
     }
+    assert.equal((await mint("handle")).refresh_token, undefined);
+    assert.equal((await mint("code")).refresh_token, undefined);
+    const replay = await mint();
+    await db.update(agentGrants).set({ expiresAt: new Date(1) }).where(eq(agentGrants.tokenHash, digest(replay.access_token)));
+    assert.equal((await post("token", { ...registration, code: replay.code, grant_type: "authorization_code", code_verifier: verifier })).status, 400);
+    assert.equal((await refresh(replay.refresh_token)).status, 400);
     const short = await mint();
     await db.update(agentRefreshTokens).set({ expiresAt: new Date(1) })
       .where(eq(agentRefreshTokens.tokenHash, digest(short.refresh_token)));
