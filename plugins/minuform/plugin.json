@@ -2,7 +2,7 @@
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "minuform",
   "version": "0.1.0-beta.1",
-  "description": "Find eligible projects, check tracked time and prepare unsaved entries for human review.",
+  "description": "Private Minuform workflow preview. Hosted project lookup awaits activation.",
   "author": { "name": "Maciej Gos" },
   "homepage": "https://minuform.vercel.app",
   "repository": "https://github.com/maciejgos/minuform",
@@ -11,8 +11,8 @@
     "com.openai": {
       "interface": {
         "displayName": "Minuform",
-        "shortDescription": "Review project time and draft entries",
-        "longDescription": "Use your authorized Minuform account to check projects and timers, propose human work and review recorded effort. Saving stays in Minuform.",
+        "shortDescription": "Private workflow preview",
+        "longDescription": "Prepare text-only time drafts and review user-provided records. Hosted access is unavailable. The planned pilot supports eligible project lookup only.",
         "developerName": "Maciej Gos",
         "category": "Productivity",
         "capabilities": ["Read"],
@@ -23,7 +23,7 @@
         "defaultPrompt": [
           "Which Minuform projects can I track?",
           "Help me draft time for a meeting I attended.",
-          "Summarize my recorded time last week."
+          "Help me review these time totals."
         ]
       }
     }
