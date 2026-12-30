@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -192,7 +192,16 @@ if (import.meta.main) {
     if (process.argv[2] === "prepare") {
       console.log("previous=" + await preflight());
     } else if (process.argv[2] === "stage") {
-      console.log("candidate=" + await stageRelease(provider, env.GITHUB_SHA, env.PREVIOUS));
+      guard(env.STAGE_AUTHZ === "stage-only-verified" && env.GITHUB_STEP_SUMMARY);
+      const candidate = await stageRelease(provider, env.GITHUB_SHA, env.PREVIOUS);
+      appendFileSync(env.GITHUB_STEP_SUMMARY, [
+        "### Production candidate verified", "",
+        `- Reviewed SHA: \`${env.GITHUB_SHA}\``,
+        `- Candidate: \`${candidate}\``,
+        `- Canonical predecessor: \`${env.PREVIOUS}\``,
+        "- Protected deployment probes passed. Promotion awaits production approval.", "",
+      ].join("\n"));
+      console.log("candidate=" + candidate);
     } else {
       guard(process.argv[2] === "promote");
       await promoteRelease(provider, env.GITHUB_SHA, env.PREVIOUS, env.CANDIDATE);

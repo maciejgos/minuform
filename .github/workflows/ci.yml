@@ -66,6 +66,7 @@ jobs:
       candidate: ${{ steps.stage.outputs.candidate }}
     env:
       CUTOVER: ${{ vars.MINUFORM_CUTOVER }}
+      STAGE_AUTHZ: ${{ vars.MINUFORM_STAGE_AUTHZ }}
       REVIEWED_SHA: ${{ inputs.reviewed_sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -77,6 +78,8 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
+      - name: Require verified staging credential isolation
+        run: test "$STAGE_AUTHZ" = stage-only-verified
       - run: npm ci --ignore-scripts --no-audit
       - name: Migration verification (read-only)
         env:
@@ -87,7 +90,7 @@ jobs:
       - name: Verify cutover and record rollback deployment
         id: baseline
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_STAGE_TOKEN }}
           VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
         run: node scripts/release/release.mjs prepare >> "$GITHUB_OUTPUT"
       - name: Install checksum-verified Vercel CLI
@@ -101,7 +104,7 @@ jobs:
         id: stage
         env:
           PREVIOUS: ${{ steps.baseline.outputs.previous }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_STAGE_TOKEN }}
           VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
         run: node scripts/release/release.mjs stage >> "$GITHUB_OUTPUT"
 
