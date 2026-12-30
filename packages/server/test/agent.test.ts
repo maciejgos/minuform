@@ -27,6 +27,8 @@ test("hosted production defaults off before database access", async () => {
     assert.equal((await issuerRequest(new Request(origin + "/oauth/" + endpoint), unavailable, endpoint)).status, 503);
   }
   process.env.AGENT_CHATGPT_PROJECTS = "enabled";
+  assert.equal(discovery(new Request(origin)).status, 503);
+  process.env.AGENT_CHATGPT_USER_ID = randomUUID();
   assert.equal(discovery(new Request(origin)).status, 200);
   assert.equal(discovery(new Request("https://preview.example")).status, 503);
   for (const key of ["AGENT_CLIENT_ID", "AGENT_REDIRECT_URI", "MINUFORM_PUBLIC_ORIGIN"] as const) {

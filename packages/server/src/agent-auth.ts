@@ -12,17 +12,20 @@ export function agentConfig(env: NodeJS.ProcessEnv, request: Request) {
   const { MINUFORM_PUBLIC_ORIGIN: origin, AGENT_CLIENT_ID: client, AGENT_REDIRECT_URI: redirect } = env;
   if (!origin || !client || !redirect) return;
   const pinned = client === chatGPT.client && redirect === chatGPT.redirect;
+  let pilotUser: string | undefined;
   if (env.VERCEL === "1" || env.VERCEL_ENV ||
       (process.env.NODE_ENV !== "development" && process.env.NODE_ENV !== "test")) {
     if (env.VERCEL !== "1" || env.VERCEL_ENV !== "production" ||
         env.AGENT_CHATGPT_PROJECTS !== "enabled" || !pinned || origin !== hostedOrigin ||
         (request.headers.get("host") ?? new URL(request.url).host) !== new URL(hostedOrigin).host) return;
+    pilotUser = env.AGENT_CHATGPT_USER_ID;
+    if (!pilotUser || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(pilotUser)) return;
   }
   if (!pinned && !/^[a-zA-Z0-9._-]{1,100}$/.test(client)) return;
   const uri = new URL(redirect);
   if (new URL(origin).origin !== origin || !origin.startsWith("https://") || uri.protocol !== "https:" ||
       uri.username || uri.password || uri.search || uri.hash || uri.href !== redirect || /[?#]/.test(redirect)) return;
-  return { origin, client, redirect, pinned };
+  return { origin, client, redirect, pinned, pilotUser };
 }
 export type Config = NonNullable<ReturnType<typeof agentConfig>>;
 
@@ -52,7 +55,7 @@ export async function authorizeAgent(db: Database, config: Config, resource: str
     .innerJoin(workspaces, eq(sessions.userId, workspaces.ownerId))
     .where(and(eq(grants.tokenHash, digest(token)), registered(config), eq(grants.resource, resource),
       gt(grants.expiresAt, sql`now()`), liveSession()));
-  if (!owner || (config.pinned && (owner.scope.length !== 1 || owner.scope[0] !== chatGPT.scope))) return 401;
+  if (!owner || (config.pilotUser && owner.userId !== config.pilotUser) || (config.pinned && (owner.scope.length !== 1 || owner.scope[0] !== chatGPT.scope))) return 401;
   const minute = sql`date_trunc('minute', now())`;
   const [allowed] = await db.insert(agentUsage).values({ userId: owner.userId, minute, calls: 1 })
     .onConflictDoUpdate({ target: agentUsage.userId, set: {

@@ -125,6 +125,7 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
   return db.transaction(async tx => {
     const [row] = await tx.select({ grant: grants }).from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
       .where(and(eq(grants.codeHash, digest(body.code)), registered(config), eq(grants.resource, body.resource),
+        config.pilotUser ? eq(sessions.userId, config.pilotUser) : undefined,
         liveSession(), gt(grants.expiresAt, sql`now()`))).for("update", { of: grants });
     if (!row || (config.pinned && (row.grant.scope.length !== 1 || row.grant.scope[0] !== chatGPT.scope))) {
       return error(400, "invalid_grant");
@@ -174,6 +175,7 @@ export async function issuerRequest(request: Request, getDatabase: () => Databas
         }
         return html('<h1>Sign in to Minuform</h1><p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
       }
+      if (config.pilotUser && session.userId !== config.pilotUser) return error(403, "access_denied");
       return await (get ? consent : decide)(db, config, session.sessionId, params);
     }
     if (params.get("client_id") !== config.client || params.has("client_secret")) return error(400, "invalid_client");
