@@ -75,10 +75,11 @@ test("synthetic 0008 baseline, contested lock, atomic rollback, idempotence and 
       } finally { await other.end(); }
       assert.equal(writes,0);
       await assert.rejects(expand(db,target,() => { throw Error("no receipt"); }));
-      await db.query("CREATE TABLE agent_refresh_tokens(dummy integer)");
+      await db.query("CREATE INDEX agent_refresh_generation ON users (id)");
       await assert.rejects(expand(db,target,approve));
       assert.equal((await db.query('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations')).rows[0].n,9);
-      await db.query("DROP TABLE agent_refresh_tokens");
+      assert.equal((await db.query("SELECT to_regclass('public.agent_refresh_tokens') AS t")).rows[0].t, null);
+      await db.query("DROP INDEX agent_refresh_generation");
       await db.query(`
         GRANT SELECT ON public.users TO anon;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT ON TABLES TO anon;
@@ -105,6 +106,9 @@ test("synthetic 0008 baseline, contested lock, atomic rollback, idempotence and 
       await db.query("GRANT SELECT ON agent_grants TO " + parent);
       await assert.rejects(expand(db,target,approve));
       await db.query("REVOKE SELECT ON agent_grants FROM " + parent);
+      await db.query("DROP INDEX agent_refresh_generation; CREATE INDEX agent_refresh_generation ON agent_refresh_tokens (grant_id, generation)");
+      await assert.rejects(verify());
+      await db.query("DROP INDEX agent_refresh_generation; CREATE UNIQUE INDEX agent_refresh_generation ON agent_refresh_tokens (grant_id, generation)");
       await db.query("ALTER TABLE agent_limits RENAME COLUMN calls TO unexpected");
       await assert.rejects(expand(db,target,approve));
       await db.query("ALTER TABLE agent_limits RENAME COLUMN unexpected TO calls");

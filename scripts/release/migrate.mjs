@@ -80,7 +80,15 @@ const schemaSQL = `
         to_regclass('public.agent_limits') IS NOT NULL AND
         to_regclass('public.agent_grants') IS NOT NULL AND
         to_regclass('public.agent_grants_expiry') IS NOT NULL AND
-        to_regclass('public.agent_refresh_generation') IS NOT NULL AND
+        EXISTS (
+          SELECT 1 FROM pg_catalog.pg_index
+          WHERE indexrelid = to_regclass('public.agent_refresh_generation')
+            AND indrelid = to_regclass('public.agent_refresh_tokens')
+            AND indisunique AND indisvalid AND indisready AND indpred IS NULL
+            AND indnatts = 2 AND indnkeyatts = 2
+            AND pg_get_indexdef(indexrelid, 1, true) = 'grant_id'
+            AND pg_get_indexdef(indexrelid, 2, true) = 'generation'
+        ) AND
         (SELECT count(*) FROM pg_catalog.pg_constraint WHERE convalidated AND
          (conrelid, conname) IN (
           ('public.agent_usage'::regclass, 'agent_usage_user_id_users_id_fk'),
