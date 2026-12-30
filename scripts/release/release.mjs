@@ -30,6 +30,11 @@ export async function current() {
   guard(head === env.GITHUB_SHA && head === (await ref.json()).object.sha);
 }
 
+export async function reviewedMain() {
+  guard(env.GITHUB_EVENT_NAME === "workflow_dispatch" && env.REVIEWED_SHA === env.GITHUB_SHA);
+  await current();
+}
+
 async function api(path, method) {
   const url = new URL("https://api.vercel.com" + path);
   url.searchParams.set("teamId", team);
@@ -51,7 +56,7 @@ async function live() {
 async function deployment(key) {
   const d = await api("/v13/deployments/" + encodeURIComponent(key));
   guard(d.projectId === project && d.ownerId === team && d.target === "production" &&
-    d.readyState === "READY" && (d.id === key || d.url === key));
+    d.readyState === "READY" && /^minuform-[a-z0-9-]+\.vercel\.app$/.test(d.url) && (d.id === key || d.url === key));
   deploymentId(d.id);
   return d;
 }
@@ -126,17 +131,31 @@ const provider = {
   rollback: id => api(`/v1/projects/${project}/rollback/${id}`, "POST"),
 };
 
-export async function release(p, sha, previous) {
+export async function stageRelease(p, sha, previous) {
   guard(await p.preflight() === deploymentId(previous));
   await p.current();
   const host = await p.stage(previous);
   const candidate = await p.deployment(host);
-  guard(candidate.id !== previous && candidate.meta.releaseSha === sha &&
-    candidate.meta.previousDeployment === previous);
+  checkedCandidate(candidate, sha, previous);
   await p.probe(host);
   guard(await p.preflight() === previous);
+  return candidate.id;
+}
+
+function checkedCandidate(candidate, sha, previous) {
+  deploymentId(candidate.id);
+  guard(candidate.id !== previous && candidate.meta.releaseSha === sha &&
+    candidate.meta.previousDeployment === previous);
+}
+
+export async function promoteRelease(p, sha, previous, id) {
+  guard(await p.preflight() === deploymentId(previous));
+  const candidate = await p.deployment(deploymentId(id));
+  checkedCandidate(candidate, sha, previous);
+  guard(candidate.id === id);
+  await p.probe(candidate.url);
   await p.current();
-  guard(await p.live() === previous);
+  guard(await p.idle() && await p.live() === previous);
   try {
     await p.promote(candidate.id);
     await p.waitFor(candidate.id);
@@ -169,11 +188,14 @@ export async function release(p, sha, previous) {
 
 if (import.meta.main) {
   try {
+    await reviewedMain();
     if (process.argv[2] === "prepare") {
       console.log("previous=" + await preflight());
+    } else if (process.argv[2] === "stage") {
+      console.log("candidate=" + await stageRelease(provider, env.GITHUB_SHA, env.PREVIOUS));
     } else {
-      guard(process.argv[2] === "ship");
-      await release(provider, env.GITHUB_SHA, env.PREVIOUS);
+      guard(process.argv[2] === "promote");
+      await promoteRelease(provider, env.GITHUB_SHA, env.PREVIOUS, env.CANDIDATE);
     }
   } catch {
     console.error("Release stopped. Verify canonical assignment and health in Vercel before retrying.");

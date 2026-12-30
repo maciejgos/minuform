@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import pg from "pg";
-import { expand } from "./migrate.mjs";
+import { appliedSQL, expand, verifyApplied } from "./migrate.mjs";
 
 test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and drift", async () => {
   const url = new URL(process.env.DATABASE_URL_UNPOOLED);
@@ -13,6 +13,7 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
   await admin.connect();
   url.pathname = "/" + name;
   const db = new pg.Client({ connectionString: url.href });
+  let createdReader = false;
   let createdAnon = false;
   let createdParent = false;
   const parent = name + "_parent";
@@ -41,6 +42,28 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
       await assert.rejects(expand(db,{...target, system:"wrong"},approve));
       await assert.rejects(expand(db,{...target, database:"wrong"},approve));
       await assert.rejects(expand(db,{...target, role:"wrong"},approve));
+      // The Management API is mocked at its HTTP boundary. Evaluate its exact
+      // fixed query with the provider's restricted role in a read-only transaction.
+      await db.query("CREATE ROLE supabase_read_only_user");
+      createdReader = true;
+      await db.query(`
+        GRANT USAGE ON SCHEMA drizzle TO supabase_read_only_user;
+        GRANT SELECT ON drizzle.__drizzle_migrations TO supabase_read_only_user;
+        GRANT EXECUTE ON FUNCTION pg_catalog.pg_control_system() TO supabase_read_only_user;
+      `);
+      const schemaEnv = { DB_SYSTEM_ID: id, DB_REF: "b".repeat(20), SUPABASE_READ_TOKEN: "fixture" };
+      const verify = (patch = {}, transform = row => row) => verifyApplied({ ...schemaEnv, ...patch }, async (endpoint, request) => {
+        assert.equal(endpoint, `https://api.supabase.com/v1/projects/${schemaEnv.DB_REF}/database/query/read-only`);
+        assert.equal(request.method, "POST");
+        const { query } = JSON.parse(request.body);
+        assert.equal(query, appliedSQL);
+        await db.query("BEGIN READ ONLY; SET LOCAL ROLE supabase_read_only_user");
+        try {
+          const { rows } = await db.query(query);
+          return Response.json(rows.map(row => transform({ ...row, database: row.database === name ? "postgres" : row.database })));
+        } finally { await db.query("ROLLBACK"); }
+      });
+      await assert.rejects(verify());
       const other = new pg.Client({connectionString:url.href});
       await other.connect();
       try {
@@ -62,11 +85,18 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
       assert.equal((await db.query("SELECT has_table_privilege('anon','public.agent_grants','SELECT') AS allowed")).rows[0].allowed,false);
       await expand(db,target,approve);
       assert.equal(writes,2);
+      await verify();
+      await verify();
+      await assert.rejects(verify({ DB_SYSTEM_ID: "123" }));
+      await assert.rejects(verify({}, row => ({ ...row, role: "postgres" })));
+      await assert.rejects(verify({}, row => ({ ...row, ledger: row.ledger.slice(0, 7) })));
+      await assert.rejects(verify({}, row => ({ ...row, ledger: row.ledger.map((entry, i) => i === 8 ? { ...entry, hash: "wrong" } : entry) })));
       assert.equal((await db.query("SELECT * FROM users")).rowCount,1);
       await db.query("GRANT SELECT (client_id) ON agent_grants TO PUBLIC");
       await assert.rejects(expand(db,target,approve));
       await db.query("REVOKE SELECT (client_id) ON agent_grants FROM PUBLIC");
       await db.query("GRANT INSERT ON agent_usage TO anon");
+      await assert.rejects(verify());
       await assert.rejects(expand(db,target,approve));
       await db.query("REVOKE INSERT ON agent_usage FROM anon");
       await db.query("GRANT SELECT ON agent_grants TO " + parent);
@@ -83,6 +113,7 @@ test("synthetic 0006 baseline, contested lock, atomic rollback, idempotence and 
     }
   } finally {
     try {
+      if (createdReader) await admin.query("DROP ROLE supabase_read_only_user");
       if (createdParent) await admin.query("DROP ROLE " + parent);
       if (createdAnon) await admin.query("DROP ROLE anon");
     } finally { await admin.end(); }

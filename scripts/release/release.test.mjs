@@ -5,7 +5,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { release } from "./release.mjs";
+import { stageRelease, promoteRelease } from "./release.mjs";
 import { connection, evidence } from "./migrate.mjs";
 
 const sha = "a".repeat(40);
@@ -13,20 +13,20 @@ const old = "dpl_blue";
 const green = "dpl_green";
 
 test("workflow isolates secrets, serializes production and runs CI first", () => {
-  const active = readFileSync(".github/workflows/ci.yml", "utf8");
-  const workflow = readFileSync("scripts/release/ci.yml.example", "utf8");
-  if (active.includes("production:") || ["vercel.json","apps/web/vercel.json"].some(f => existsSync(f) &&
-    JSON.parse(readFileSync(f)).git?.deploymentEnabled?.main === false)) assert.equal(active, workflow);
-  const [ci, prod] = workflow.split("\n  production:");
+  const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
+  const [ci, stages] = workflow.split("\n  stage:");
+  const [stage, promote] = stages.split("\n  promote:");
   assert.doesNotMatch(ci, /secrets\.|pull_request_target|workflow_run/);
-  for (const gate of ["needs: javascript", "environment: production", "github.ref_protected",
-    "github.ref == 'refs/heads/main'", "github.repository == 'maciejgos/minuform'",
-    "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
-    "vars.MINUFORM_RELEASES == 'armed'", "group: minuform-production", "cancel-in-progress: false"]) {
-    assert.ok(prod.includes(gate));
+  assert.match(workflow, /group:.*minuform-production[\s\S]*cancel-in-progress: false/);
+  assert.match(stage, /needs: javascript[\s\S]*environment: production-stage/);
+  assert.match(promote, /needs: stage[\s\S]*environment: production\s/);
+  for (const job of [stage, promote]) {
+    for (const gate of ["github.ref_protected", "github.ref == 'refs/heads/main'",
+      "github.repository == 'maciejgos/minuform'", "github.event_name == 'workflow_dispatch'",
+      "vars.MINUFORM_RELEASES == 'armed'", "inputs.reviewed_sha == github.sha"]) assert.ok(job.includes(gate));
+    assert.doesNotMatch(job, /RESTORE_RECEIPT|RELEASE_DB_SESSION_URL|uses: (?!actions\/(checkout|setup-node)@[0-9a-f]{40})/);
+    assert.match(job, /migrate.mjs --verify-applied[\s\S]*release.mjs (stage|promote)/);
   }
-  assert.match(prod, /mjs prepare[^]*migrate.mjs[^]*mjs ship/);
-  assert.doesNotMatch(prod, /uses: (?!actions\/(checkout|setup-node)@[0-9a-f]{40})/);
 });
 
 test("target and fresh owner receipt are bound to this database and release", () => {
@@ -91,11 +91,15 @@ for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "po
         alias = id;
       },
     };
+    async function run() {
+      const id = await stageRelease(p, sha, old);
+      await promoteRelease(p, sha, old, id);
+    }
     if (scenario === "success") {
-      await release(p,sha,old);
-      assert.deepEqual(events,["stage","probe","promote","check"]);
+      await run();
+      assert.deepEqual(events,["stage","probe","probe","promote","check"]);
     } else {
-      await assert.rejects(release(p,sha,old));
+      await assert.rejects(run());
       if (["post","lost reply","delayed"].includes(scenario)) assert.deepEqual(events.slice(-2),["rollback","check"]);
       else if (scenario === "rollback failure") assert.equal(events.at(-1),"rollback");
       else if (scenario === "race") assert.equal(alias,"other");

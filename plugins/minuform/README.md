@@ -24,6 +24,7 @@ The only planned tool is `list_trackable_projects`. It returns eligible project 
 | Log the agent's 45 minutes | Ask about actual human work. |
 | I reviewed Atlas from 14:00 to 14:10 UTC | Confirm date and project, then prepare a text-only draft. |
 | Save it | Direct the user to manual review and save in Minuform. |
+| Show last week’s recorded hours | Explain that the project-only connection cannot read time records. Offer to review totals supplied by the user. |
 | Summarize these recorded totals | Use supplied data and identify missing context. |
 | Export only Atlas | Direct the user to filter and export in Minuform. |
 | Expiry or revoked access | Discard stale results and reconnect only once the pilot is available. |
