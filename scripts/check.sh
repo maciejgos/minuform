@@ -41,7 +41,7 @@ if [[ "$mode" != native ]]; then
   curl --retry 10 --retry-connrefused --retry-delay 1 --max-time 5 --fail --silent --show-error \
     "$TIMER_TEST_ORIGIN/api/v1/openapi" >/dev/null
   kill -0 "$web_pid"
-  node --input-type=module -e 'import { smoke } from "./scripts/release/release.mjs"; await smoke("127.0.0.1:3000", {}, "http")'
+  node --input-type=module -e 'import { smoke } from "./scripts/release/smoke.mjs"; await smoke("127.0.0.1:3000", {}, "http")'
   node --test --test-concurrency=1 packages/server/test/*.test.ts
   cleanup_web
   trap - EXIT

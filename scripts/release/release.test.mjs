@@ -5,24 +5,14 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import test from "node:test";
-import { stageRelease, promoteRelease } from "./release.mjs";
 import { connection, evidence } from "./migrate.mjs";
 
 const sha = "a".repeat(40);
-const old = "dpl_blue";
-const green = "dpl_green";
-
-test("workflow isolates secrets, serializes production and runs CI first", () => {
+test("GitHub CI uses disposable PostgreSQL and carries no deployment secrets", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
-  const [ci, production] = workflow.split("\n  production:");
-  assert.doesNotMatch(ci, /secrets\.|pull_request_target|workflow_run/);
-  assert.match(workflow, /group:.*minuform-production[\s\S]*cancel-in-progress: false/);
-  assert.match(production, /needs: javascript[\s\S]*environment: production\s/);
-  for (const gate of ["github.ref_protected", "github.ref == 'refs/heads/main'",
-    "github.repository == 'maciejgos/minuform'", "github.event_name == 'workflow_dispatch'",
-    "vars.MINUFORM_RELEASES == 'armed'", "inputs.reviewed_sha == github.sha"]) assert.ok(production.includes(gate));
-  assert.doesNotMatch(production, /RESTORE_RECEIPT|RELEASE_DB_SESSION_URL|VERCEL_STAGE_TOKEN|uses: (?!actions\/(checkout|setup-node)@[0-9a-f]{40})/);
-  assert.match(production, /migrate.mjs --verify-applied[\s\S]*release.mjs prepare[\s\S]*release.mjs stage[\s\S]*migrate.mjs --verify-applied[\s\S]*release.mjs promote/);
+  assert.match(workflow, /pull_request:/);
+  assert.match(workflow, /127.0.0.1:5432/);
+  assert.doesNotMatch(workflow, /secrets\.|workflow_dispatch|pull_request_target|workflow_run|environment:/);
 });
 
 test("target and fresh owner receipt are bound to this database and release", () => {
@@ -47,66 +37,6 @@ test("target and fresh owner receipt are bound to this database and release", ()
   for (const bad of [{sha:"x"}, {destination:ref}, {destinationKind:"live"}, {source:"d".repeat(20)}, {system:"456"}, {verified:false},
     {backupAt:new Date(now-86400001)}, {restoredAt:new Date(now+1)}]) assert.throws(() => verify(bad));
 });
-
-for (const scenario of ["success", "stale", "probe", "changed", "early alias", "stale predecessor", "wrong SHA", "post", "lost reply", "delayed", "race", "rollback failure"]) {
-  test(scenario, async () => {
-    let alias = old;
-    const events = [];
-    let checks = 0;
-    const p = {
-      idle: () => true,
-      preflight: () => alias,
-      current() { if (++checks === 2 && scenario === "stale") throw Error(); },
-      stage() { events.push("stage"); if (scenario === "early alias") alias = green; return "host"; },
-      deployment: key => key === old ? {id:old} : { id:green,
-        meta:{releaseSha:scenario === "wrong SHA" ? "" : sha, previousDeployment:old} },
-      probe() {
-        events.push("probe");
-        if (scenario === "probe") throw Error();
-        if (scenario === "changed") alias = "other";
-      },
-      live() {
-        if (alias === "unavailable") { alias = old; throw Error(); }
-        return alias;
-      },
-      sleep() { if (scenario === "delayed" && alias === old) alias = green; },
-      promote(id) {
-        events.push("promote"); alias = id;
-        if (scenario === "delayed") { alias = "unavailable"; throw Error(); }
-        if (scenario === "lost reply") throw Error();
-      },
-      waitFor: id => assert.equal(alias,id),
-      health() {
-        events.push("check");
-        if (scenario === "race") alias = "other";
-        if (alias === green && ["post","rollback failure"].includes(scenario)) throw Error();
-      },
-      rollback(id) {
-        assert.equal(id,old); events.push("rollback");
-        if (scenario === "rollback failure") throw Error();
-        alias = id;
-      },
-    };
-    async function run() {
-      const id = await stageRelease(p, sha, old);
-      if (scenario === "stale predecessor") alias = "other";
-      await promoteRelease(p, sha, old, id);
-    }
-    if (scenario === "success") {
-      await run();
-      assert.deepEqual(events,["stage","probe","probe","promote","check"]);
-    } else {
-      await assert.rejects(run());
-      if (["post","lost reply","delayed"].includes(scenario)) assert.deepEqual(events.slice(-2),["rollback","check"]);
-      else if (scenario === "rollback failure") assert.equal(events.at(-1),"rollback");
-      else if (scenario === "early alias") {
-        assert.equal(alias, green);
-        assert.deepEqual(events, ["stage"]);
-      } else if (scenario === "race") assert.equal(alias,"other");
-      else assert.ok(!events.includes("promote"));
-    }
-  });
-}
 
 test("private operator CLI checks the exact clean checkout and receipt before connecting", () => {
   const tmp = mkdtempSync(join(tmpdir(), "minuform-operator-"));
@@ -170,5 +100,61 @@ test("private operator CLI checks the exact clean checkout and receipt before co
     assert.match(admitted.stderr, /^Schema gate failed/);
     assert.deepEqual(JSON.parse(readFileSync(marker)), { rejectUnauthorized: true, servername: host });
     assert.doesNotMatch(admitted.stderr, /fixture|supabase|release_maint/);
+  } finally { rmSync(tmp, { recursive: true, force: true }); }
+});
+
+test("Vercel Build Command runs Next only after the production guard passes", () => {
+  const tmp = mkdtempSync(join(tmpdir(), "minuform-build-"));
+  try {
+    for (const path of ["apps/web", "scripts/release", "packages/server", "node_modules/.bin"]) {
+      mkdirSync(join(tmp, path), { recursive: true });
+    }
+    for (const path of ["apps/web/package.json", "scripts/release/migrate.mjs"]) cpSync(path, join(tmp, path));
+    for (const name of ["pg", "drizzle-orm"]) symlinkSync(resolve("node_modules", name), join(tmp, "node_modules", name));
+    cpSync("packages/server/drizzle", join(tmp, "packages/server/drizzle"), { recursive: true });
+    writeFileSync(join(tmp, "node_modules/.bin/next"), '#!/bin/sh\necho "fixture Next executed"\n', { mode: 0o755 });
+    const hook = join(tmp, "fetch.mjs");
+    writeFileSync(hook, `import {readMigrationFiles} from "drizzle-orm/migrator";
+      globalThis.fetch = async (url, request) => {
+        if (url !== "https://api.supabase.com/v1/projects/" + "b".repeat(20) + "/database/query/read-only" ||
+            request.method !== "POST") throw new Error("Unexpected network request");
+        console.log("fixture metadata requested");
+        const ledger = readMigrationFiles({migrationsFolder:"packages/server/drizzle"}).map(
+          m => ({hash:m.hash, created_at:String(m.folderMillis)}));
+        if (process.env.FIXTURE_PENDING) ledger.splice(7);
+        return Response.json([{ system:"123",database:"postgres",role:"supabase_read_only_user",ledger,
+          ok:true,exposed:false,columns:[
+            {relname:"agent_grants",signature:"id:uuid!,session_id:uuid!,client_id:text!,redirect_uri:text!,resource:text!,scope:text[]!,challenge:text!,state:text!,consent_hash:text,code_hash:text,consumed:integer!,token_hash:text,expires_at:timestamp with time zone!"},
+            {relname:"agent_limits",signature:"bucket:integer!,minute:timestamp with time zone!,calls:integer!"},
+            {relname:"agent_usage",signature:"user_id:uuid!,minute:timestamp with time zone!,calls:integer!"}
+          ]}]);
+      };`);
+    const env = { PATH: process.env.PATH, NODE_OPTIONS: "--import " + pathToFileURL(hook).href,
+      VERCEL: "1", VERCEL_ENV: "production", VERCEL_TARGET_ENV: "production",
+      VERCEL_GIT_PROVIDER: "github", VERCEL_GIT_REPO_OWNER: "maciejgos", VERCEL_GIT_REPO_SLUG: "minuform",
+      VERCEL_GIT_REPO_ID: "1476644946", VERCEL_GIT_COMMIT_REF: "main",
+      VERCEL_GIT_COMMIT_SHA: sha, DB_REF: "b".repeat(20), DB_SYSTEM_ID: "123", SUPABASE_READ_TOKEN: "fixture" };
+    const run = (patch = {}) => spawnSync("npm", ["run", "build:vercel"], {
+      cwd: join(tmp, "apps/web"), env: { ...env, ...patch }, encoding: "utf8",
+    });
+    const ready = run();
+    assert.equal(ready.status, 0, ready.stderr);
+    assert.match(ready.stdout, /fixture metadata requested[\s\S]*no-op[\s\S]*fixture Next executed/);
+    const pending = run({ FIXTURE_PENDING: "1" });
+    assert.equal(pending.status, 1);
+    assert.match(pending.stdout, /fixture metadata requested/);
+    assert.doesNotMatch(pending.stdout, /fixture Next executed/);
+    for (const patch of [
+      { VERCEL: "" }, { VERCEL_ENV: "" }, { VERCEL_TARGET_ENV: "" }, { VERCEL_GIT_COMMIT_REF: "feature" },
+      { VERCEL_GIT_COMMIT_SHA: "" }, { VERCEL_GIT_REPO_ID: "1" }, { SUPABASE_READ_TOKEN: "" },
+    ]) {
+      const result = run(patch);
+      assert.equal(result.status, 1);
+      assert.doesNotMatch(result.stdout, /fixture metadata requested|fixture Next executed/);
+    }
+    const preview = run({ VERCEL_ENV: "preview", VERCEL_TARGET_ENV: "preview" });
+    assert.equal(preview.status, 0, preview.stderr);
+    assert.match(preview.stdout, /fixture Next executed/);
+    assert.doesNotMatch(preview.stdout, /fixture metadata requested/);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 });

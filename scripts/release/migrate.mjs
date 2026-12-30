@@ -209,39 +209,47 @@ export async function expand(client, target, beforeWrite) {
   }
 }
 
+function vercelProduction(env) {
+  requireSafe(env.VERCEL === "1");
+  if (env.VERCEL_ENV === "preview" && env.VERCEL_TARGET_ENV === "preview") return false;
+  requireSafe(env.VERCEL_ENV === "production" && env.VERCEL_TARGET_ENV === "production" &&
+    env.VERCEL_GIT_PROVIDER === "github" && env.VERCEL_GIT_REPO_OWNER === "maciejgos" &&
+    env.VERCEL_GIT_REPO_SLUG === "minuform" && env.VERCEL_GIT_REPO_ID === "1476644946" && env.VERCEL_GIT_COMMIT_REF === "main" &&
+    /^[a-f0-9]{40}$/.test(env.VERCEL_GIT_COMMIT_SHA ?? ""));
+  return true;
+}
+
 if (import.meta.main) {
   const env = process.env;
   try {
+    // npm invokes the web workspace's Build Command from apps/web.
     const args = process.argv.slice(2);
-    if (args.length === 1 && args[0] === "--verify-applied") {
-      const { reviewedMain } = await import("./release.mjs");
-      await reviewedMain();
-      await verifyApplied(env);
-      console.log("Exact applied schema verified. Migration was a no-op.");
+    requireSafe(args.length === 1);
+    if (args[0] === "--verify-applied") {
+      process.chdir(fileURLToPath(new URL("../..", import.meta.url)));
+      if (vercelProduction(env)) {
+        await verifyApplied(env);
+        console.log("Exact applied schema verified. Migration was a no-op.");
+      } else {
+        console.log("Preview build: production schema gate skipped.");
+      }
     } else {
-      await migrate(args, env);
+      requireSafe(args[0] === "--private");
+      await migratePrivate(env);
     }
   } catch {
-    console.error("Schema gate failed. Inspect the target, permissions and ledger before retrying.");
+    console.error("Schema gate failed. Inspect build metadata, target, permissions and ledger before retrying.");
     process.exitCode = 1;
   }
 }
 
-async function migrate(args, env) {
-  requireSafe(args.length === 0 || (args.length === 1 && args[0] === "--private"));
-  const privateMode = args.length === 1;
-  const preflight = privateMode
-    ? () => privateGate(env)
-    : (await import("./release.mjs")).current;
-  await preflight();
+async function migratePrivate(env) {
+  privateGate(env);
   const client = new pg.Client(connection(env));
   client.on("error", () => { process.exitCode = 1; });
   await client.connect();
   try {
-    await expand(client, { system: env.DB_SYSTEM_ID, database: "postgres", role: env.DB_ROLE }, async () => {
-      if (!privateMode) evidence(env);
-      await preflight();
-    });
+    await expand(client, { system: env.DB_SYSTEM_ID, database: "postgres", role: env.DB_ROLE }, () => privateGate(env));
   } finally { await client.end(); }
   console.log("Approved schema verified");
 }

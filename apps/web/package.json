@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "build:vercel": "node ../../scripts/release/migrate.mjs --verify-applied && next build",
     "start": "next start",
     "typecheck": "next typegen && tsc --noEmit"
   },

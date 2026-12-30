@@ -2,21 +2,11 @@ name: CI
 
 on:
   pull_request:
-  workflow_dispatch:
-    inputs:
-      reviewed_sha:
-        description: Exact reviewed main SHA to release
-        required: true
-        type: string
   push:
     branches: [main]
 
 permissions:
   contents: read
-
-concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && 'minuform-production' || github.run_id }}
-  cancel-in-progress: false
 
 jobs:
   javascript:
@@ -49,68 +39,3 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
       - run: npm run check
-
-  production:
-    name: Verify, stage and promote reviewed production
-    needs: javascript
-    if: >-
-      github.repository == 'maciejgos/minuform' &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'workflow_dispatch' &&
-      vars.MINUFORM_RELEASES == 'armed' && inputs.reviewed_sha == github.sha
-    environment: production
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    env:
-      CUTOVER: ${{ vars.MINUFORM_CUTOVER }}
-      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '24.22.3'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit
-      - name: Migration verification (read-only)
-        env:
-          DB_REF: ${{ secrets.DB_REF }}
-          DB_SYSTEM_ID: ${{ secrets.DB_SYSTEM_ID }}
-          SUPABASE_READ_TOKEN: ${{ secrets.SUPABASE_READ_TOKEN }}
-        run: node scripts/release/migrate.mjs --verify-applied
-      - name: Verify cutover and record rollback deployment
-        id: baseline
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
-        run: node scripts/release/release.mjs prepare >> "$GITHUB_OUTPUT"
-      - name: Install checksum-verified Vercel CLI
-        run: |
-          cd "$RUNNER_TEMP"
-          curl -fsS --max-time 90 https://registry.npmjs.org/@vercel/vc-native-linux-x64/-/vc-native-linux-x64-69.10.0.tgz -o cli.tgz
-          echo "7d7ea411941aaef8ed44e1bfabbbf98ad8261bbe81c116d446ace4a413aa70c7  cli.tgz" | sha256sum -c
-          tar xzf cli.tgz --strip-components=2 package/bin/vercel
-          chmod +x vercel
-      - name: Stage exact SHA and verify protected deployment
-        id: stage
-        env:
-          PREVIOUS: ${{ steps.baseline.outputs.previous }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
-        run: node scripts/release/release.mjs stage >> "$GITHUB_OUTPUT"
-      - name: Reverify applied migrations before promotion (read-only)
-        env:
-          DB_REF: ${{ secrets.DB_REF }}
-          DB_SYSTEM_ID: ${{ secrets.DB_SYSTEM_ID }}
-          SUPABASE_READ_TOKEN: ${{ secrets.SUPABASE_READ_TOKEN }}
-        run: node scripts/release/migrate.mjs --verify-applied
-      - name: Promote verified deployment, check health or restore predecessor
-        env:
-          PREVIOUS: ${{ steps.baseline.outputs.previous }}
-          CANDIDATE: ${{ steps.stage.outputs.candidate }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
-        run: node scripts/release/release.mjs promote
