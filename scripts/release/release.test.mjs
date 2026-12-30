@@ -14,19 +14,15 @@ const green = "dpl_green";
 
 test("workflow isolates secrets, serializes production and runs CI first", () => {
   const workflow = readFileSync(".github/workflows/ci.yml", "utf8");
-  const [ci, stages] = workflow.split("\n  stage:");
-  const [stage, promote] = stages.split("\n  promote:");
+  const [ci, production] = workflow.split("\n  production:");
   assert.doesNotMatch(ci, /secrets\.|pull_request_target|workflow_run/);
   assert.match(workflow, /group:.*minuform-production[\s\S]*cancel-in-progress: false/);
-  assert.match(stage, /needs: javascript[\s\S]*environment: production-stage/);
-  assert.match(promote, /needs: stage[\s\S]*environment: production\s/);
-  for (const job of [stage, promote]) {
-    for (const gate of ["github.ref_protected", "github.ref == 'refs/heads/main'",
-      "github.repository == 'maciejgos/minuform'", "github.event_name == 'workflow_dispatch'",
-      "vars.MINUFORM_RELEASES == 'armed'", "inputs.reviewed_sha == github.sha"]) assert.ok(job.includes(gate));
-    assert.doesNotMatch(job, /RESTORE_RECEIPT|RELEASE_DB_SESSION_URL|uses: (?!actions\/(checkout|setup-node)@[0-9a-f]{40})/);
-    assert.match(job, /migrate.mjs --verify-applied[\s\S]*release.mjs (stage|promote)/);
-  }
+  assert.match(production, /needs: javascript[\s\S]*environment: production\s/);
+  for (const gate of ["github.ref_protected", "github.ref == 'refs/heads/main'",
+    "github.repository == 'maciejgos/minuform'", "github.event_name == 'workflow_dispatch'",
+    "vars.MINUFORM_RELEASES == 'armed'", "inputs.reviewed_sha == github.sha"]) assert.ok(production.includes(gate));
+  assert.doesNotMatch(production, /RESTORE_RECEIPT|RELEASE_DB_SESSION_URL|VERCEL_STAGE_TOKEN|uses: (?!actions\/(checkout|setup-node)@[0-9a-f]{40})/);
+  assert.match(production, /migrate.mjs --verify-applied[\s\S]*release.mjs prepare[\s\S]*release.mjs stage[\s\S]*migrate.mjs --verify-applied[\s\S]*release.mjs promote/);
 });
 
 test("target and fresh owner receipt are bound to this database and release", () => {
@@ -52,7 +48,7 @@ test("target and fresh owner receipt are bound to this database and release", ()
     {backupAt:new Date(now-86400001)}, {restoredAt:new Date(now+1)}]) assert.throws(() => verify(bad));
 });
 
-for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "post", "lost reply", "delayed", "race", "rollback failure"]) {
+for (const scenario of ["success", "stale", "probe", "changed", "early alias", "stale predecessor", "wrong SHA", "post", "lost reply", "delayed", "race", "rollback failure"]) {
   test(scenario, async () => {
     let alias = old;
     const events = [];
@@ -61,7 +57,7 @@ for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "po
       idle: () => true,
       preflight: () => alias,
       current() { if (++checks === 2 && scenario === "stale") throw Error(); },
-      stage() { events.push("stage"); return "host"; },
+      stage() { events.push("stage"); if (scenario === "early alias") alias = green; return "host"; },
       deployment: key => key === old ? {id:old} : { id:green,
         meta:{releaseSha:scenario === "wrong SHA" ? "" : sha, previousDeployment:old} },
       probe() {
@@ -93,6 +89,7 @@ for (const scenario of ["success", "stale", "probe", "changed", "wrong SHA", "po
     };
     async function run() {
       const id = await stageRelease(p, sha, old);
+      if (scenario === "stale predecessor") alias = "other";
       await promoteRelease(p, sha, old, id);
     }
     if (scenario === "success") {

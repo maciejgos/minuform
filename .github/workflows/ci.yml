@@ -50,23 +50,19 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run check
 
-  stage:
-    name: Verify migration and stage production
+  production:
+    name: Verify, stage and promote reviewed production
     needs: javascript
     if: >-
       github.repository == 'maciejgos/minuform' &&
       github.ref == 'refs/heads/main' && github.ref_protected &&
       github.event_name == 'workflow_dispatch' &&
       vars.MINUFORM_RELEASES == 'armed' && inputs.reviewed_sha == github.sha
-    environment: production-stage
+    environment: production
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    outputs:
-      previous: ${{ steps.baseline.outputs.previous }}
-      candidate: ${{ steps.stage.outputs.candidate }}
+    timeout-minutes: 30
     env:
       CUTOVER: ${{ vars.MINUFORM_CUTOVER }}
-      STAGE_AUTHZ: ${{ vars.MINUFORM_STAGE_AUTHZ }}
       REVIEWED_SHA: ${{ inputs.reviewed_sha }}
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -78,8 +74,6 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Require verified staging credential isolation
-        run: test "$STAGE_AUTHZ" = stage-only-verified
       - run: npm ci --ignore-scripts --no-audit
       - name: Migration verification (read-only)
         env:
@@ -90,7 +84,7 @@ jobs:
       - name: Verify cutover and record rollback deployment
         id: baseline
         env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_STAGE_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
         run: node scripts/release/release.mjs prepare >> "$GITHUB_OUTPUT"
       - name: Install checksum-verified Vercel CLI
@@ -104,36 +98,10 @@ jobs:
         id: stage
         env:
           PREVIOUS: ${{ steps.baseline.outputs.previous }}
-          VERCEL_TOKEN: ${{ secrets.VERCEL_STAGE_TOKEN }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
         run: node scripts/release/release.mjs stage >> "$GITHUB_OUTPUT"
-
-  promote:
-    name: Approve, promote and verify production
-    needs: stage
-    if: >-
-      github.repository == 'maciejgos/minuform' &&
-      github.ref == 'refs/heads/main' && github.ref_protected &&
-      github.event_name == 'workflow_dispatch' &&
-      vars.MINUFORM_RELEASES == 'armed' && inputs.reviewed_sha == github.sha
-    environment: production
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    env:
-      CUTOVER: ${{ vars.MINUFORM_CUTOVER }}
-      REVIEWED_SHA: ${{ inputs.reviewed_sha }}
-      GH_TOKEN: ${{ github.token }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
-        with:
-          node-version: '24.22.3'
-          package-manager-cache: false
-      - run: npm ci --ignore-scripts --no-audit
-      - name: Reverify applied migrations after approval (read-only)
+      - name: Reverify applied migrations before promotion (read-only)
         env:
           DB_REF: ${{ secrets.DB_REF }}
           DB_SYSTEM_ID: ${{ secrets.DB_SYSTEM_ID }}
@@ -141,8 +109,8 @@ jobs:
         run: node scripts/release/migrate.mjs --verify-applied
       - name: Promote verified deployment, check health or restore predecessor
         env:
-          PREVIOUS: ${{ needs.stage.outputs.previous }}
-          CANDIDATE: ${{ needs.stage.outputs.candidate }}
+          PREVIOUS: ${{ steps.baseline.outputs.previous }}
+          CANDIDATE: ${{ steps.stage.outputs.candidate }}
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_BYPASS: ${{ secrets.VERCEL_BYPASS }}
         run: node scripts/release/release.mjs promote

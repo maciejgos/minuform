@@ -137,6 +137,7 @@ export async function stageRelease(p, sha, previous) {
   const host = await p.stage(previous);
   const candidate = await p.deployment(host);
   checkedCandidate(candidate, sha, previous);
+  guard(await p.idle() && await p.live() === previous);
   await p.probe(host);
   guard(await p.preflight() === previous);
   return candidate.id;
@@ -192,14 +193,14 @@ if (import.meta.main) {
     if (process.argv[2] === "prepare") {
       console.log("previous=" + await preflight());
     } else if (process.argv[2] === "stage") {
-      guard(env.STAGE_AUTHZ === "stage-only-verified" && env.GITHUB_STEP_SUMMARY);
+      guard(env.GITHUB_STEP_SUMMARY);
       const candidate = await stageRelease(provider, env.GITHUB_SHA, env.PREVIOUS);
       appendFileSync(env.GITHUB_STEP_SUMMARY, [
         "### Production candidate verified", "",
         `- Reviewed SHA: \`${env.GITHUB_SHA}\``,
         `- Candidate: \`${candidate}\``,
         `- Canonical predecessor: \`${env.PREVIOUS}\``,
-        "- Protected deployment probes passed. Promotion awaits production approval.", "",
+        "- Protected deployment probes passed and the canonical domain still points to the predecessor.", "",
       ].join("\n"));
       console.log("candidate=" + candidate);
     } else {
