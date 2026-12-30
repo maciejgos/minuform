@@ -99,7 +99,10 @@ for (const scenario of ["success", "stale", "probe", "changed", "early alias", "
       await assert.rejects(run());
       if (["post","lost reply","delayed"].includes(scenario)) assert.deepEqual(events.slice(-2),["rollback","check"]);
       else if (scenario === "rollback failure") assert.equal(events.at(-1),"rollback");
-      else if (scenario === "race") assert.equal(alias,"other");
+      else if (scenario === "early alias") {
+        assert.equal(alias, green);
+        assert.deepEqual(events, ["stage"]);
+      } else if (scenario === "race") assert.equal(alias,"other");
       else assert.ok(!events.includes("promote"));
     }
   });

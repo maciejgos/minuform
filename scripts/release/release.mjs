@@ -131,14 +131,21 @@ const provider = {
   rollback: id => api(`/v1/projects/${project}/rollback/${id}`, "POST"),
 };
 
+class StagingAliasChanged extends Error {}
+
+async function requireStagingPredecessor(p, previous) {
+  if (!await p.idle() || await p.live() !== previous) throw new StagingAliasChanged();
+}
+
 export async function stageRelease(p, sha, previous) {
   guard(await p.preflight() === deploymentId(previous));
   await p.current();
   const host = await p.stage(previous);
   const candidate = await p.deployment(host);
   checkedCandidate(candidate, sha, previous);
-  guard(await p.idle() && await p.live() === previous);
+  await requireStagingPredecessor(p, previous);
   await p.probe(host);
+  await requireStagingPredecessor(p, previous);
   guard(await p.preflight() === previous);
   return candidate.id;
 }
@@ -207,7 +214,10 @@ if (import.meta.main) {
       guard(process.argv[2] === "promote");
       await promoteRelease(provider, env.GITHUB_SHA, env.PREVIOUS, env.CANDIDATE);
     }
-  } catch {
+  } catch (error) {
+    if (error instanceof StagingAliasChanged) {
+      console.error("Staging detected an unexpected canonical assignment or pending domain job. Disarm and reconcile in Vercel before retrying.");
+    }
     console.error("Release stopped. Verify canonical assignment and health in Vercel before retrying.");
     process.exitCode = 1;
   }
