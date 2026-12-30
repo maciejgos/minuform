@@ -1,13 +1,14 @@
 import { chatGPT, checkChatGPTClient } from "./chatgpt-client.ts";
 import { randomUUID } from "node:crypto";
 import OAuth from "@node-oauth/oauth2-server";
-import { and, eq, gt, lt, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, lt, notExists, or, sql } from "drizzle-orm";
 import { admit, agentConfig, digest, liveSession, registered, type Config } from "./agent-auth.ts";
+import { accessSeconds, initialRefresh, rotateRefresh } from "./agent-refresh.ts";
 import { boundedText } from "./agent-body.ts";
 import { operations } from "./agent-tools.ts";
 import { authService, randomSecret } from "./auth.ts";
 import type { Database } from "./database.ts";
-import { agentGrants as grants, sessions } from "./schema.ts";
+import { agentGrants as grants, agentRefreshTokens as refreshTokens, sessions } from "./schema.ts";
 
 const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 const error = (status = 400, error = "invalid_request") => Response.json({ error }, { status, headers });
@@ -23,7 +24,7 @@ export function discovery(request: Request) {
   return Response.json({ issuer, authorization_response_iss_parameter_supported: true,
     client_id_metadata_document_supported: config.pinned, authorization_endpoint: issuer + "/oauth/authorize",
     token_endpoint: issuer + "/oauth/token", revocation_endpoint: issuer + "/oauth/revoke",
-    response_types_supported: ["code"], grant_types_supported: ["authorization_code"],
+    response_types_supported: ["code"], grant_types_supported: config.pinned ? ["authorization_code", "refresh_token"] : ["authorization_code"],
     token_endpoint_auth_methods_supported: ["none"], revocation_endpoint_auth_methods_supported: ["none"],
     code_challenge_methods_supported: ["S256"], scopes_supported: config.pinned ? [chatGPT.scope] : [...permissions.keys()] }, { headers });
 }
@@ -59,7 +60,7 @@ function provider(db: Database, config: Config, grant: Grant) {
     // Resource authentication uses the joined session and workspace query.
     async getAccessToken() { return false; },
   };
-  return new OAuth({ model, requirePKCE: true, accessTokenLifetime: 900, authorizationCodeLifetime: 60,
+  return new OAuth({ model, requirePKCE: true, accessTokenLifetime: accessSeconds, authorizationCodeLifetime: 60,
     requireClientAuthentication: { authorization_code: false }, authenticateHandler: { handle: () => user } });
 }
 
@@ -80,14 +81,18 @@ async function consent(db: Database, config: Config, sessionId: string, params: 
   if (config.pinned && scope !== chatGPT.scope) return error(400, "invalid_scope");
   if (config.pinned && !await checkChatGPTClient()) return error(503, "temporarily_unavailable");
   const handle = randomSecret();
-  await db.delete(grants).where(lt(grants.expiresAt, sql`now()`));
+  await db.delete(grants).where(and(lt(grants.expiresAt, sql`now()`),
+    notExists(db.select({ hash: refreshTokens.tokenHash }).from(refreshTokens)
+      .where(and(eq(refreshTokens.grantId, grants.id), gt(refreshTokens.expiresAt, sql`now()`))))));
   await db.insert(grants).values({ id: randomUUID(), sessionId, clientId: client_id, redirectUri: redirect_uri,
     resource, scope: scopes, challenge: code_challenge, state, consentHash: digest(handle),
     expiresAt: new Date(Date.now() + 300000) });
   // Only configured identifiers, validated scope labels and random base64url appear in HTML.
   return html(`<h1>Allow ${config.client} to access Minuform?</h1>
     <p>${new URL(config.redirect).hostname} requests ${resource.endsWith("/mcp") ? "MCP" : "REST"} access
-    to your signed-in account for up to 15 minutes.</p>
+    to your signed-in account ${config.pinned
+      ? "for up to seven days, ending when this Minuform session expires or is revoked."
+      : "for up to 15 minutes."}</p>
     <ul>${scopes.map(s => `<li>${s} — ${permissions.get(s)}</li>`).join("")}</ul>
     <p>Sign out to end access early.</p>
     <form method="post" action="/oauth/authorize"><input type="hidden" name="consent" value="${handle}">
@@ -123,10 +128,10 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
   if (params.has("scope") || body.grant_type !== "authorization_code" || body.redirect_uri !== config.redirect ||
       !body.code || !body.code_verifier || !resources(config).includes(body.resource)) return error();
   return db.transaction(async tx => {
-    const [row] = await tx.select({ grant: grants }).from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
+    const [row] = await tx.select({ grant: grants, sessionEnd: sql<Date>`least(${sessions.expiresAt}, ${sessions.accessExpiresAt})`.mapWith(sessions.expiresAt) }).from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
       .where(and(eq(grants.codeHash, digest(body.code)), registered(config), eq(grants.resource, body.resource),
         config.pilotUser ? eq(sessions.userId, config.pilotUser) : undefined,
-        liveSession(), gt(grants.expiresAt, sql`now()`))).for("update", { of: grants });
+        liveSession(), gt(grants.expiresAt, sql`now()`))).for("update", { of: [grants, sessions] });
     if (!row || (config.pinned && (row.grant.scope.length !== 1 || row.grant.scope[0] !== chatGPT.scope))) {
       return error(400, "invalid_grant");
     }
@@ -140,7 +145,9 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
     const response = new OAuth.Response();
     try {
       await provider(tx, config, row.grant).token(request, response);
-      return Response.json(response.body, { headers: { ...headers, Pragma: "no-cache" } });
+      const refreshToken = config.pinned ? await initialRefresh(tx, row.grant.id, row.sessionEnd) : undefined;
+      return Response.json(refreshToken ? { ...response.body, refresh_token: refreshToken } : response.body,
+        { headers: { ...headers, Pragma: "no-cache" } });
     } catch (cause) {
       // Commit consumption even on failed PKCE validation.
       if (response.status === 400) return error(400, "invalid_grant");
@@ -179,9 +186,25 @@ export async function issuerRequest(request: Request, getDatabase: () => Databas
       return await (get ? consent : decide)(db, config, session.sessionId, params);
     }
     if (params.get("client_id") !== config.client || params.has("client_secret")) return error(400, "invalid_client");
-    if (endpoint === "token") return await exchange(db, config, params);
+    if (endpoint === "token") {
+      if (params.get("grant_type") !== "refresh_token") return await exchange(db, config, params);
+      if (!config.pinned) return error(400, "unsupported_grant_type");
+      const resource = config.origin + "/mcp";
+      if ((params.has("resource") && params.get("resource") !== resource) ||
+          (params.has("redirect_uri") && params.get("redirect_uri") !== config.redirect)) return error();
+      if (params.has("scope") && params.get("scope") !== chatGPT.scope) return error(400, "invalid_scope");
+      const token = params.get("refresh_token");
+      if (!token || !/^rt_[a-f0-9]{64}$/.test(token)) return error(400, "invalid_grant");
+      const result = await rotateRefresh(db, config, token, resource);
+      return result ? Response.json(result, { headers: { ...headers, Pragma: "no-cache" } }) : error(400, "invalid_grant");
+    }
     if (endpoint !== "revoke" || !params.get("token")) return error();
-    await db.delete(grants).where(and(registered(config), eq(grants.tokenHash, digest(params.get("token")!))));
+    const hash = digest(params.get("token")!);
+    const matches = eq(grants.tokenHash, hash);
+    const refresh = config.pinned ? db.select({ id: refreshTokens.grantId }).from(refreshTokens)
+      .where(eq(refreshTokens.tokenHash, hash)) : undefined;
+    await db.delete(grants).where(and(registered(config),
+      refresh ? or(matches, inArray(grants.id, refresh)) : matches));
     return new Response(null, { headers });
   } catch { return error(503, "temporarily_unavailable"); }
 }

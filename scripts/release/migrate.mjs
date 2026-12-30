@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import pg from "pg";
 
-const approved = "8ea7a431f1ca8647d32d07cdd8d420cbfc1e927426e75b9aa863411251178816";
+const approved = "e1195ab09267bc06255a8a3cf9aaa3128daec2889b5f0c84a25d9f90c1a3c4d3";
 function requireSafe(ok) {
   if (!ok) throw new Error("Migration gate failed");
 }
@@ -80,30 +80,33 @@ const schemaSQL = `
         to_regclass('public.agent_limits') IS NOT NULL AND
         to_regclass('public.agent_grants') IS NOT NULL AND
         to_regclass('public.agent_grants_expiry') IS NOT NULL AND
+        to_regclass('public.agent_refresh_generation') IS NOT NULL AND
         (SELECT count(*) FROM pg_catalog.pg_constraint WHERE convalidated AND
          (conrelid, conname) IN (
           ('public.agent_usage'::regclass, 'agent_usage_user_id_users_id_fk'),
+          ('public.agent_refresh_tokens'::regclass, 'agent_refresh_tokens_grant_id_agent_grants_id_fk'),
+          ('public.agent_refresh_tokens'::regclass, 'agent_refresh_tokens_pkey'),
           ('public.agent_grants'::regclass, 'agent_grants_session_id_sessions_id_fk'),
           ('public.agent_grants'::regclass, 'agent_grants_consent_hash_unique'),
           ('public.agent_grants'::regclass, 'agent_grants_code_hash_unique'),
-          ('public.agent_grants'::regclass, 'agent_grants_token_hash_unique'))) = 5 AS ok
+          ('public.agent_grants'::regclass, 'agent_grants_token_hash_unique'))) = 7 AS ok
   ), columns AS (
 
       SELECT relname, string_agg(attname||':'||format_type(atttypid,atttypmod)||
         CASE WHEN attnotnull THEN '!' ELSE '' END, ',' ORDER BY attnum) AS signature
       FROM pg_catalog.pg_attribute JOIN pg_catalog.pg_class ON attrelid=pg_catalog.pg_class.oid
       WHERE relnamespace='public'::regnamespace AND relkind='r' AND relrowsecurity AND attnum>0 AND NOT attisdropped
-        AND relname IN ('agent_grants','agent_limits','agent_usage')
+        AND relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens')
       GROUP BY relname
   ), exposed AS (
 
       SELECT 1 FROM pg_catalog.pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
       WHERE c.relnamespace='public'::regnamespace
-        AND c.relname IN ('agent_grants','agent_limits','agent_usage') AND acl.grantee=0
+        AND c.relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens') AND acl.grantee=0
       UNION ALL
       SELECT 1 FROM pg_catalog.pg_class c CROSS JOIN pg_catalog.pg_roles r
       WHERE c.relnamespace='public'::regnamespace
-        AND c.relname IN ('agent_grants','agent_limits','agent_usage')
+        AND c.relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens')
         AND r.rolname IN ('anon','authenticated','service_role')
         AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
           OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
@@ -111,7 +114,7 @@ const schemaSQL = `
       SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
       CROSS JOIN LATERAL aclexplode(a.attacl) acl
       WHERE c.relnamespace='public'::regnamespace
-        AND c.relname IN ('agent_grants','agent_usage','agent_limits') AND acl.grantee=0
+        AND c.relname IN ('agent_grants','agent_usage','agent_limits','agent_refresh_tokens') AND acl.grantee=0
       LIMIT 1
   )
   SELECT schema_check.ok, (SELECT coalesce(json_agg(columns), '[]') FROM columns) AS columns,
@@ -123,13 +126,14 @@ function checkSchema({ ok, columns, exposed }) {
   const signatures = Object.fromEntries(columns.map(r => [r.relname, r.signature]));
   requireSafe(signatures.agent_grants === "id:uuid!,session_id:uuid!,client_id:text!,redirect_uri:text!,resource:text!,scope:text[]!,challenge:text!,state:text!,consent_hash:text,code_hash:text,consumed:integer!,token_hash:text,expires_at:timestamp with time zone!" &&
     signatures.agent_limits === "bucket:integer!,minute:timestamp with time zone!,calls:integer!" &&
-    signatures.agent_usage === "user_id:uuid!,minute:timestamp with time zone!,calls:integer!");
+    signatures.agent_usage === "user_id:uuid!,minute:timestamp with time zone!,calls:integer!" &&
+    signatures.agent_refresh_tokens === "token_hash:text!,grant_id:uuid!,generation:integer!,used:boolean!,expires_at:timestamp with time zone!");
 }
 
 export const appliedSQL = `
   WITH secured AS (${schemaSQL}), ledger AS (
     SELECT id, hash, created_at::text AS created_at
-    FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 10
+    FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 11
   )
   SELECT system_identifier::text AS system, current_database() AS database,
     current_user AS role,
@@ -171,36 +175,21 @@ export async function expand(client, target, beforeWrite) {
     await client.query("LOCK TABLE drizzle.__drizzle_migrations IN SHARE ROW EXCLUSIVE MODE");
     async function ledger() {
       const { rows } = await client.query(
-        "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 10");
-      requireSafe([7, 9].includes(rows.length) && rows.every((r, i) =>
+        "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 11");
+      requireSafe([9, 10].includes(rows.length) && rows.every((r, i) =>
         r.hash === migrations[i].hash && String(r.created_at) === String(migrations[i].folderMillis)));
       return rows.length;
     }
-    if (await ledger() === 7) {
+    if (await ledger() === 9) {
       await beforeWrite();
-      for (const m of migrations.slice(7)) {
+      for (const m of migrations.slice(9)) {
         for (const sql of m.sql) await client.query(sql);
         await client.query("INSERT INTO drizzle.__drizzle_migrations(hash,created_at) VALUES ($1,$2)",
           [m.hash, m.folderMillis]);
       }
-      // Supabase default ACLs can grant API roles access on creation. Keep
-      // these three tables private before their DDL becomes visible.
-      await client.query(`
-        REVOKE ALL ON public.agent_usage, public.agent_grants, public.agent_limits FROM PUBLIC;
-        DO $$
-        DECLARE api_role name;
-        BEGIN
-          FOR api_role IN SELECT rolname FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
-          LOOP
-            EXECUTE format('REVOKE ALL ON public.agent_usage, public.agent_grants, public.agent_limits FROM %I', api_role);
-          END LOOP;
-        END $$;
-        ALTER TABLE public.agent_usage ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE public.agent_grants ENABLE ROW LEVEL SECURITY;
-        ALTER TABLE public.agent_limits ENABLE ROW LEVEL SECURITY;
-      `);
+
     }
-    requireSafe(await ledger() === 9);
+    requireSafe(await ledger() === 10);
     checkSchema((await client.query(schemaSQL)).rows[0]);
     await client.query("COMMIT");
   } catch (error) {
