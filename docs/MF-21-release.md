@@ -23,7 +23,7 @@ Set `REVIEWED_RELEASE_SHA` to the independently verified full release commit. Su
 node scripts/release/migrate.mjs --private
 ```
 
-The command checks the checkout, receipt and migration digest before connecting. It rechecks them under the ledger lock before writing. The same receipt is required on a verification replay. This command checks local identity against the supplied reviewed SHA. The operator verifies review, CI and the intended main commit separately. CI, Vercel, direct URLs, transaction pooler URLs and non-dedicated logins are rejected. The command can only verify or apply the pinned additive expansion. It reports a redacted failure on a mismatch. Keep the pilot disabled if any check fails. Verify runtime access, rollback readiness and registration separately before enabling.
+The command checks the checkout, receipt and migration digest before connecting. It rechecks them under the ledger lock before writing. The same receipt is required on a verification replay. This command checks local identity against the supplied reviewed SHA. The operator verifies review, CI and the intended main commit separately. CI, Vercel, direct URLs and transaction-pooler URLs are rejected. The command pins the configured login and rejects common built-in roles. The operator must verify the login is dedicated and has only the required privileges. The command can only verify or apply the pinned additive expansion. It reports a redacted failure on a mismatch. Keep the pilot disabled if any check fails. Verify runtime access, rollback readiness and registration separately before enabling.
 
 ## One-time cutover from the desktop
 

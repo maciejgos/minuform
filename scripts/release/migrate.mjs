@@ -54,7 +54,13 @@ export function privateGate(env) {
   requireSafe(!env.CI && !env.GITHUB_ACTIONS && !env.VERCEL && /^[a-f0-9]{40}$/.test(sha ?? ""));
   const root = realpathSync(fileURLToPath(new URL("../..", import.meta.url)));
   requireSafe(realpathSync(process.cwd()) === root);
-  const gitEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
+  const gitEnv = {
+    PATH: env.PATH,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_NO_REPLACE_OBJECTS: "1",
+    GIT_OPTIONAL_LOCKS: "0",
+  };
   const git = (...args) => execFileSync("git", ["-c", "core.fsmonitor=false", ...args], {
     cwd: root, env: gitEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
   });
