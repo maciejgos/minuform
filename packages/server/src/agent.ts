@@ -60,7 +60,7 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     const server = new Server({ name: "minuform", version: "1.0.0" }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: permitted.map(name => {
       const [scope, schema, description] = tools[name];
-      return { name, description, inputSchema: { ...z.toJSONSchema(schema), type: "object" as const },
+      return { name, description, inputSchema: { ...z.toJSONSchema(schema, { io: "input" }), type: "object" as const },
         annotations: { readOnlyHint: !isAction(name), idempotentHint: true, openWorldHint: false },
         securitySchemes: [{ type: "oauth2", scopes: [scope] }] };
     }) }));

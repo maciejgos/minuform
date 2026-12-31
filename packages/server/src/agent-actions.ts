@@ -1,6 +1,6 @@
 import { and, eq, gt, lt, sql } from "drizzle-orm";
 import { z } from "zod";
-import { agentConfig, digest, liveSession, registered, type Config } from "./agent-auth.ts";
+import { admit, agentConfig, digest, liveSession, registered, type Config } from "./agent-auth.ts";
 import { validPilotScopes, writeScopes } from "./agent-pilot.ts";
 import { catalogService } from "./catalog.ts";
 import type { Database } from "./database.ts";
@@ -43,12 +43,13 @@ export async function prepareAction(db: Database, config: Config, actor: Actor, 
 
 function boundProposal(db: Database, config: Config, id: string, sessionId: string) {
   return db.select({ proposal: agentActions, userId: sessions.userId, workspaceId: workspaces.id, scope: agentGrants.scope,
-    sessionEnd: sessions.expiresAt, accessEnd: sessions.accessExpiresAt })
+    sessionEnd: sessions.expiresAt, accessEnd: sessions.accessExpiresAt, grantEnd: agentGrants.expiresAt })
     .from(agentActions).innerJoin(agentGrants, eq(agentActions.grantId, agentGrants.id))
     .innerJoin(sessions, eq(agentGrants.sessionId, sessions.id)).innerJoin(workspaces, eq(workspaces.ownerId, sessions.userId))
     .where(and(eq(agentActions.id, id), eq(sessions.id, sessionId), registered(config), liveSession(),
       config.pilotUser ? eq(sessions.userId, config.pilotUser) : undefined,
-      eq(agentGrants.resource, config.origin + "/mcp"), gt(agentActions.expiresAt, sql`now()`)));
+      eq(agentGrants.resource, config.origin + "/mcp"), gt(agentGrants.expiresAt, sql`clock_timestamp()`),
+      gt(agentActions.expiresAt, sql`clock_timestamp()`)));
 }
 
 function mayApprove(row: Awaited<ReturnType<typeof boundProposal>>[number]) {
@@ -63,20 +64,20 @@ async function summary(db: Database, row: Awaited<ReturnType<typeof boundProposa
   if (action === "create_project") {
     const client = catalog.records.find(item => item.kind === "client" && item.id === args.clientId && !item.archived);
     if (args.clientId !== null && (!client || client.kind !== "client")) return;
-    return `Create non-billable project “${args.name}” ${client?.kind === "client" ? `for “${client.name}”` : "without a client"}.`;
+    return `Create non-billable project “${args.name}” ${client?.kind === "client" ? `for “${client.name}” (client ${client.id})` : "without a client"}.`;
   }
   const timer = await timerService(db).read(userId, workspaceId);
   if ("error" in timer) return;
   if (action === "start_timer") {
     const project = catalog.records.find(item => item.kind === "project" && item.id === args.projectId);
     if (project?.kind !== "project" || project.archived || project.billable || timer.active) return;
-    return `Start a non-billable timer for your work on “${project.name}” when you approve.`;
+    return `Start a non-billable timer for your work on “${project.name}” (project ${project.id}) when you approve.`;
   }
   const active = timer.active;
   if (active && active.id === args.sessionId && active.version === args.version && !active.category.billable) {
     const project = catalog.records.find(item => item.kind === "project" && item.id === active.category.projectId);
     if (project?.kind !== "project") return;
-    return `Stop your non-billable timer on “${project.name}” and save the elapsed time when you approve.`;
+    return `Stop your non-billable timer on “${project.name}” (project ${project.id}) and save the elapsed time when you approve.`;
   }
 }
 
@@ -96,6 +97,11 @@ async function perform(db: Database, row: Awaited<ReturnType<typeof boundProposa
     { sessionId: result.active?.id ?? null, entryId: result.entry?.id ?? null };
 }
 
+function confirmationFor(proposal: Proposal, details: string) {
+  return digest(JSON.stringify([proposal.id, proposal.grantId, proposal.action, proposal.args,
+    proposal.expiresAt.toISOString(), details]));
+}
+
 const escape = (value: string) => value.replace(/[&<>"']/g, c =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -104,7 +110,7 @@ function page(text: string, status: number, confirmation?: string) {
     <main><h1>Review Minuform action</h1><p>${escape(text)}</p>${confirmation
       ? `<form method="post"><input type="hidden" name="confirmation" value="${confirmation}">
         <button name="decision" value="approve">Approve action</button></form>` : ""}</main></html>`, {
-    status, headers: { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer", "Content-Type": "text/html; charset=utf-8",
+    status, headers: { "Cache-Control": "no-store", "Referrer-Policy": "origin", "Content-Type": "text/html; charset=utf-8",
       "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" },
   });
 }
@@ -118,6 +124,7 @@ export async function reviewAction(request: Request, getDatabase: () => Database
   }
   try {
     const db = getDatabase();
+    if (!await admit(db, request)) return page("Try again later.", 429);
     const session = await authService(db).authenticatedSession(webSecret, "web");
     if (!session) return page("Open the link in the Minuform session that approved the connection.", 401);
     const { sessionId } = session;
@@ -126,22 +133,23 @@ export async function reviewAction(request: Request, getDatabase: () => Database
       if (!row || !mayApprove(row)) return page("Action expired or unavailable.", 404);
       if (row.proposal.result) return page("This approval has already been processed.", 200);
       const details = await summary(db, row);
-      return details ? page(details, 200, digest(id + ":" + details)) : page("Current Minuform state does not allow this action.", 409);
+      return details ? page(details, 200, confirmationFor(row.proposal, details)) : page("Current Minuform state does not allow this action.", 409);
     }
     if (request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded") return page("Action denied.", 403);
     const form = new URLSearchParams(await boundedText(request) ?? "");
     if (form.size !== 2 || form.get("decision") !== "approve") return page("Action denied.", 403);
     return await db.transaction(async tx => {
+      // Match account and catalog lock order before locking the authorization rows.
+      await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, session.workspaceId)).for("update");
       const [row] = await boundProposal(tx, config, id, sessionId).for("update", { of: [agentActions, agentGrants, sessions] });
       if (!row || !mayApprove(row)) return page("Action expired or unavailable.", 404);
       if (row.proposal.result) return page("This approval has already been processed.", 200);
-      await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, row.workspaceId)).for("update");
       const now = Date.now();
-      if (Math.min(row.proposal.expiresAt.getTime(), row.sessionEnd.getTime(), row.accessEnd.getTime()) <= now) {
+      if (Math.min(row.proposal.expiresAt.getTime(), row.sessionEnd.getTime(), row.accessEnd.getTime(), row.grantEnd.getTime()) <= now) {
         return page("Action expired or unavailable.", 404);
       }
       const details = await summary(tx, row);
-      if (!details || form.get("confirmation") !== digest(id + ":" + details)) {
+      if (!details || form.get("confirmation") !== confirmationFor(row.proposal, details)) {
         return page("Minuform state changed. Reload and review before approving.", 409);
       }
       const result = await perform(tx, row);

@@ -7,7 +7,7 @@ import { agentRequest, metadata } from "../src/agent.ts";
 import { authService, randomSecret } from "../src/auth.ts";
 import { catalogService } from "../src/catalog.ts";
 import { connectDatabase } from "../src/database.ts";
-import { agentGrants, agentRefreshTokens, agentUsage, sessions, users, workspaces } from "../src/schema.ts";
+import { agentActions, agentGrants, agentRefreshTokens, agentUsage, sessions, timerEntries, users, workspaces } from "../src/schema.ts";
 import { issuerRequest, discovery } from "../src/agent-issuer.ts";
 import { chatGPT } from "../src/chatgpt-client.ts";
 import { digest } from "../src/agent-auth.ts";
@@ -411,6 +411,9 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.equal((await refresh(old.refresh_token, { scope: "projects:read clients:create" })).status, 400);
     const writer = await mint(undefined, "projects:read clients:read timer:read clients:create projects:create timer:start timer:stop");
     assert.equal((await call("export_csv", writer.access_token)).status, 404);
+    const listed = (await (await call(undefined, writer.access_token)).json()).result.tools;
+    assert.deepEqual(listed.map((t: {name: string}) => t.name).sort(),
+      ["create_client","create_project","list_clients","list_trackable_projects","read_timer","start_timer","stop_timer"]);
 
     async function propose(name: string, args: Record<string, unknown>, bearer = writer.access_token) {
       const request = new Request(origin + "/mcp", { method: "POST",
@@ -480,6 +483,21 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     const result = (await (await propose("stop_timer", { requestId: stopId, sessionId: active.sessionId,
       version: active.version })).json()).result.structuredContent.result;
     assert.ok(result.entryId);
+    assert.equal((await db.select().from(timerEntries).where(eq(timerEntries.workspaceId, account.workspaceId))).length, 1);
+    const expiredId = randomUUID();
+    await propose("create_client", { requestId: expiredId, name: "Expiring proposal" });
+    const oldProof = await confirmation(expiredId);
+    await db.update(agentActions).set({ expiresAt: new Date(1) }).where(eq(agentActions.id, expiredId));
+    assert.equal((await approve(expiredId, oldProof)).status, 404);
+    await propose("create_client", { requestId: expiredId, name: "Expiring proposal" });
+    assert.equal((await approve(expiredId, oldProof)).status, 409);
+    const revokeId = randomUUID();
+    await propose("create_client", { requestId: revokeId, name: "Revoked proposal" });
+    const revokeProof = await confirmation(revokeId);
+    await db.update(agentGrants).set({ expiresAt: new Date(1) }).where(eq(agentGrants.tokenHash, digest(writer.access_token)));
+    assert.equal((await approve(revokeId, revokeProof)).status, 404);
+    assert.equal((await post("revoke", { client_id: chatGPT.client, token: writer.refresh_token })).status, 200);
+    assert.equal((await approve(revokeId, revokeProof)).status, 404);
     delete process.env.AGENT_CHATGPT_WRITES;
     assert.equal((await refresh(writer.refresh_token)).status, 400);
     assert.equal((await call("list_trackable_projects", old.access_token)).status, 200);
