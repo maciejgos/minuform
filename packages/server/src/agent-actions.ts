@@ -1,3 +1,4 @@
+import { agentPage, escapeHtml } from "./agent-page.ts";
 import { and, eq, gt, lt, sql } from "drizzle-orm";
 import { z } from "zod";
 import { admit, agentConfig, digest, liveSession, registered, type Config } from "./agent-auth.ts";
@@ -102,17 +103,22 @@ function confirmationFor(proposal: Proposal, details: string) {
     proposal.expiresAt.toISOString(), details]));
 }
 
-const escape = (value: string) => value.replace(/[&<>"']/g, c =>
-  ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const actionTitle = {
+  create_client: "Review client creation",
+  create_project: "Review project creation",
+  start_timer: "Review timer start",
+  stop_timer: "Review timer stop",
+} as const;
 
-function page(text: string, status: number, confirmation?: string) {
-  return new Response(`<!doctype html><html lang="en"><meta charset="utf-8"><title>Minuform action</title>
-    <main><h1>Review Minuform action</h1><p>${escape(text)}</p>${confirmation
-      ? `<form method="post"><input type="hidden" name="confirmation" value="${confirmation}">
-        <button name="decision" value="approve">Approve action</button></form>` : ""}</main></html>`, {
-    status, headers: { "Cache-Control": "no-store", "Referrer-Policy": "origin", "Content-Type": "text/html; charset=utf-8",
-      "Content-Security-Policy": "default-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'" },
-  });
+function page(text: string, status: number, review?: { title: string; confirmation: string }) {
+  if (review) return agentPage(review.title, `<p>${escapeHtml(text)}</p>
+    <p class="muted">Approve in this Minuform session while the request is still open. Requests expire within five minutes.</p>
+    <form method="post"><input type="hidden" name="confirmation" value="${review.confirmation}">
+      <button name="decision" value="deny">Decline</button>
+      <button class="primary" name="decision" value="approve">Approve action</button>
+    </form>`, status);
+  const title = status === 200 ? "Approval result" : "Approval unavailable";
+  return agentPage(title, `<p>${escapeHtml(text)}</p>`, status);
 }
 
 export async function reviewAction(request: Request, getDatabase: () => Database, id: string, webSecret?: string) {
@@ -133,7 +139,7 @@ export async function reviewAction(request: Request, getDatabase: () => Database
       if (!row || !mayApprove(row)) return page("Action expired or unavailable.", 404);
       if (row.proposal.result) return page("This approval has already been processed.", 200);
       const details = await summary(db, row);
-      return details ? page(details, 200, confirmationFor(row.proposal, details)) : page("Current Minuform state does not allow this action.", 409);
+      return details ? page(details, 200, { title: actionTitle[row.proposal.action as keyof typeof actionTitle], confirmation: confirmationFor(row.proposal, details) }) : page("Current Minuform state does not allow this action.", 409);
     }
     if (request.headers.get("content-type")?.split(";")[0] !== "application/x-www-form-urlencoded") return page("Action denied.", 403);
     const form = new URLSearchParams(await boundedText(request) ?? "");
