@@ -171,7 +171,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
   assert.equal(rejected.status, 401);
   assert.deepEqual(await rejected.json(), { error: 401 });
   assert.equal(rejected.headers.get("www-authenticate"),
-    'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp", scope="projects:read"');
+    'Bearer resource_metadata="' + origin + '/.well-known/oauth-protected-resource/mcp", scope="projects:read", error="invalid_token"');
   bearer = await issue(a, "/mcp", "entries:read");
   assert.equal((await call(rpc)).status, 403);
   bearer = other;
