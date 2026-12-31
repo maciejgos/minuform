@@ -6,7 +6,7 @@ import { agentRequest, metadata } from "../src/agent.ts";
 import { authService, randomSecret } from "../src/auth.ts";
 import { catalogService } from "../src/catalog.ts";
 import { connectDatabase } from "../src/database.ts";
-import { agentGrants, agentUsage, users, workspaces } from "../src/schema.ts";
+import { agentGrants, agentRefreshTokens, agentUsage, sessions, users, workspaces } from "../src/schema.ts";
 import { issuerRequest, discovery } from "../src/agent-issuer.ts";
 import { chatGPT } from "../src/chatgpt-client.ts";
 import { digest } from "../src/agent-auth.ts";
@@ -246,6 +246,7 @@ test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only 
   assert.equal(server.authorization_response_iss_parameter_supported, true);
   assert.equal(server.client_id_metadata_document_supported, true);
   assert.deepEqual(server.scopes_supported, ["projects:read"]);
+  assert.deepEqual(server.grant_types_supported, ["authorization_code", "refresh_token"]);
   assert.deepEqual((await metadata("/mcp", new Request(origin)).json()).authorization_servers, [origin]);
   assert.equal(metadata("/api/v1/agent", new Request(origin)).status, 503);
 
@@ -315,9 +316,10 @@ test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only 
     assert.ok(code);
     const exchange = await post("token", { ...registration, code, grant_type: "authorization_code", code_verifier: verifier });
     assert.equal(exchange.status, 200);
-    const token = (await exchange.json()).access_token;
-    const call = (name?: string) => agentRequest(new Request(origin + "/mcp", { method: "POST",
-      headers: { ...headers, authorization: "Bearer " + token, "content-type": "application/json",
+    const { access_token: token, refresh_token } = await exchange.json();
+    assert.match(refresh_token, /^rt_[a-f0-9]{64}$/);
+    const call = (name?: string, bearer = token) => agentRequest(new Request(origin + "/mcp", { method: "POST",
+      headers: { ...headers, authorization: "Bearer " + bearer, "content-type": "application/json",
         accept: "application/json, text/event-stream" },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: name ? "tools/call" : "tools/list",
         params: name ? { name, arguments: {} } : {} }) }), () => db, "/mcp");
@@ -330,7 +332,88 @@ test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only 
     assert.equal((await call("list_trackable_projects")).status, 401);
     await db.update(agentGrants).set({ scope: ["projects:read"] }).where(row);
     assert.equal((await call("list_trackable_projects")).status, 200);
-    assert.equal((await post("revoke", { client_id: chatGPT.client, token })).status, 200);
+    const refresh = (value: string, patch = {}) => post("token", { client_id: chatGPT.client,
+      grant_type: "refresh_token", refresh_token: value, ...patch });
+    assert.equal((await refresh(refresh_token, { client_id: "wrong" })).status, 400);
+    assert.equal((await refresh(refresh_token, { resource: origin + "/api/v1/agent" })).status, 400);
+    assert.equal((await refresh(refresh_token, { redirect_uri: chatGPT.redirect + "/wrong" })).status, 400);
+    assert.equal((await (await refresh(refresh_token, { scope: "projects:read csv:read" })).json()).error, "invalid_scope");
+    assert.equal((await refresh(token)).status, 400);
+
+    const [initial] = await db.select().from(agentRefreshTokens).where(eq(agentRefreshTokens.tokenHash, digest(refresh_token)));
+    assert.ok(initial);
+    assert.equal(initial.used, false);
+    await db.update(agentGrants).set({ expiresAt: new Date(1) }).where(row);
     assert.equal((await call("list_trackable_projects")).status, 401);
+    // A new authorization must not clean up a family with a live refresh token.
+    assert.equal((await begin()).status, 200);
+    const conflict = digest(randomSecret());
+    await db.insert(agentRefreshTokens).values({ tokenHash: conflict, grantId: initial.grantId,
+      generation: 1, expiresAt: initial.expiresAt });
+    assert.equal((await refresh(refresh_token)).status, 503);
+    const [retryable] = await db.select().from(agentRefreshTokens).where(eq(agentRefreshTokens.tokenHash, digest(refresh_token)));
+    assert.equal(retryable?.used, false);
+    await db.delete(agentRefreshTokens).where(eq(agentRefreshTokens.tokenHash, conflict));
+
+    const renewed = await refresh(refresh_token);
+    assert.equal(renewed.status, 200);
+    const next = await renewed.json();
+    assert.equal(next.scope, "projects:read");
+    assert.notEqual(next.access_token, token);
+    assert.notEqual(next.refresh_token, refresh_token);
+    assert.equal((await call("list_trackable_projects")).status, 401);
+    assert.equal((await call("list_trackable_projects", next.access_token)).status, 200);
+    assert.equal((await call("list_entries", next.access_token)).status, 404);
+    const competing = await Promise.all([refresh(next.refresh_token), refresh(next.refresh_token)]);
+    assert.deepEqual(competing.map(r => r.status).sort(), [200, 400]);
+    const winner = await competing.find(r => r.status === 200)!.json();
+    assert.equal((await call("list_trackable_projects", winner.access_token)).status, 401);
+    assert.equal((await refresh(winner.refresh_token)).status, 400);
+    assert.equal((await refresh(refresh_token)).status, 400);
+
+    async function mint(legacy?: "handle" | "code") {
+      const page = await begin();
+      const consent = (await page.text()).match(/name="consent" value="([^"]+)"/)?.[1];
+      assert.ok(consent);
+      if (legacy === "handle") {
+        await db.update(agentGrants).set({ consentHash: digest(consent) })
+          .where(eq(agentGrants.consentHash, digest("agent-refresh-consent:" + consent)));
+      }
+      const accepted = await post("authorize", { decision: "allow", consent });
+      const code = new URL(accepted.headers.get("location")!).searchParams.get("code")!;
+      if (legacy === "code") {
+        await db.update(agentGrants).set({ codeHash: digest(code) })
+          .where(eq(agentGrants.codeHash, digest("agent-refresh-code:" + code)));
+      }
+      const result = await post("token", { ...registration, code, grant_type: "authorization_code", code_verifier: verifier });
+      assert.equal(result.status, 200);
+      return { ...await result.json(), code };
+    }
+    assert.equal((await mint("handle")).refresh_token, undefined);
+    assert.equal((await mint("code")).refresh_token, undefined);
+    const replay = await mint();
+    await db.update(agentGrants).set({ expiresAt: new Date(1) }).where(eq(agentGrants.tokenHash, digest(replay.access_token)));
+    assert.equal((await post("token", { ...registration, code: replay.code, grant_type: "authorization_code", code_verifier: verifier })).status, 400);
+    assert.equal((await refresh(replay.refresh_token)).status, 400);
+    const short = await mint();
+    await db.update(agentRefreshTokens).set({ expiresAt: new Date(1) })
+      .where(eq(agentRefreshTokens.tokenHash, digest(short.refresh_token)));
+    assert.equal((await refresh(short.refresh_token)).status, 400);
+    const revocable = await mint();
+    assert.equal((await post("revoke", { client_id: chatGPT.client, token: revocable.refresh_token })).status, 200);
+    assert.equal((await call("list_trackable_projects", revocable.access_token)).status, 401);
+    assert.equal((await refresh(revocable.refresh_token)).status, 400);
+    const end = await mint();
+    const session = await auth.authenticatedSession(secret, "web");
+    assert.ok(session);
+    const sessionRow = eq(sessions.id, session.sessionId);
+    const [saved] = await db.select().from(sessions).where(sessionRow);
+    assert.ok(saved);
+    await db.update(sessions).set({ expiresAt: new Date(1) }).where(sessionRow);
+    assert.equal((await refresh(end.refresh_token)).status, 400);
+    await db.update(sessions).set({ expiresAt: saved.expiresAt }).where(sessionRow);
+    await auth.revokeWeb(secret);
+    assert.equal((await refresh(end.refresh_token)).status, 400);
+    assert.equal((await call("list_trackable_projects", end.access_token)).status, 401);
   }
 });

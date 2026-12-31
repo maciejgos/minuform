@@ -1,4 +1,4 @@
-import { bigint, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { bigint, boolean, check, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uniqueIndex, uuid } from "drizzle-orm/pg-core";
 import { sql } from "drizzle-orm";
 import type { CatalogFields, CatalogRecord, SyncChange, TimerEntry, TimerResult, TimerSession, WorkspaceMutationResult } from "@minuform/contracts";
 
@@ -137,3 +137,13 @@ export const agentLimits = pgTable("agent_limits", {
   minute: timestamp("minute", { withTimezone: true }).notNull(),
   calls: integer().notNull(),
 });
+
+
+// Used token digests remain until the family expires so replay revokes the whole grant.
+export const agentRefreshTokens = pgTable("agent_refresh_tokens", {
+  tokenHash: text("token_hash").primaryKey(),
+  grantId: uuid("grant_id").notNull().references(() => agentGrants.id, { onDelete: "cascade" }),
+  generation: integer().notNull(),
+  used: boolean().notNull().default(false),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, table => [uniqueIndex("agent_refresh_generation").on(table.grantId, table.generation)]).enableRLS();
