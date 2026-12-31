@@ -1,4 +1,5 @@
-import { chatGPT } from "./chatgpt-client.ts";
+import { actionTools, isAction, prepareAction } from "./agent-actions.ts";
+import { pilotScopes } from "./agent-pilot.ts";
 import { boundedText } from "./agent-body.ts";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
@@ -9,6 +10,8 @@ import { admit, agentConfig, authorizeAgent } from "./agent-auth.ts";
 import { operations, runOperation, type Operation } from "./agent-tools.ts";
 
 const names = Object.keys(operations) as Operation[];
+const tools = { ...operations, ...actionTools };
+type Tool = keyof typeof tools;
 const scopes = names.map(name => operations[name][0]);
 const headers = { "Cache-Control": "no-store" };
 const fail = (status: number, extra = {}) => Response.json({ error: status }, { status, headers: { ...headers, ...extra } });
@@ -18,7 +21,7 @@ export function metadata(path: Path, request: Request) {
   const config = agentConfig(process.env, request);
   if (!config || (config.pinned && path !== "/mcp")) return fail(503);
   return Response.json({ resource: config.origin + path, authorization_servers: [config.origin],
-    bearer_methods_supported: ["header"], scopes_supported: config.pinned ? [chatGPT.scope] : scopes }, { headers });
+    bearer_methods_supported: ["header"], scopes_supported: config.pinned ? pilotScopes(config.writes) : scopes }, { headers });
 }
 
 async function bodyOf(request: Request) {
@@ -40,7 +43,8 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     if (typeof grant === "number") return fail(grant, grant === 401 ? { "WWW-Authenticate": challenge + ', scope="' + scope + '"' } :
       grant === 429 ? { "Retry-After": "60" } : {});
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail(400);
-    const permitted = names.filter(name => grant.scopes.has(operations[name][0]));
+    const available = config.writes && path === "/mcp" ? [...names, ...Object.keys(actionTools) as (keyof typeof actionTools)[]] : names;
+    const permitted = available.filter(name => grant.scopes.has(tools[name][0]));
     const target = path === "/mcp" ? body.method === "tools/call" ? body.params?.name : undefined : operation;
     if (target !== undefined && !permitted.includes(target)) {
       if (config.pinned || !names.includes(target)) return fail(404);
@@ -55,19 +59,20 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     }
     const server = new Server({ name: "minuform", version: "1.0.0" }, { capabilities: { tools: {} } });
     server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: permitted.map(name => {
-      const [scope, schema, description] = operations[name];
-      return { name, description, inputSchema: { ...z.toJSONSchema(schema), type: "object" as const },
-        annotations: { readOnlyHint: true, openWorldHint: false },
+      const [scope, schema, description] = tools[name];
+      return { name, description, inputSchema: { ...z.toJSONSchema(schema, { io: "input" }), type: "object" as const },
+        annotations: { readOnlyHint: !isAction(name), idempotentHint: true, openWorldHint: false },
         securitySchemes: [{ type: "oauth2", scopes: [scope] }] };
     }) }));
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
-      const name = params.name as Operation;
+      const name = params.name as Tool;
       if (permitted.includes(name)) {
-        const result = await invoke(name, params.arguments ?? {}).catch(() => 503);
+        const result = await (isAction(name) ? prepareAction(db, config, grant, name, params.arguments ?? {})
+          : invoke(name, params.arguments ?? {})).catch(() => 503);
         if (typeof result !== "number") return { content: [{ type: "text", text: JSON.stringify(result) }],
           structuredContent: result };
       }
-      return { isError: true, content: [{ type: "text", text: "Request rejected" }] };
+      return { isError: true, content: [{ type: "text", text: "Request rejected. Check Minuform state and permissions." }] };
     });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);

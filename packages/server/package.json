@@ -25,6 +25,7 @@
   "exports": {
     ".": "./src/workspaces.ts",
     "./agent": "./src/agent.ts",
+    "./agent-actions": "./src/agent-actions.ts",
     "./agent-issuer": "./src/agent-issuer.ts",
     "./account": "./src/account.ts",
     "./auth": "./src/auth.ts",

@@ -1,3 +1,4 @@
+import { validPilotScopes } from "./agent-pilot.ts";
 import { chatGPT } from "./chatgpt-client.ts";
 import { createHash } from "node:crypto";
 import { and, eq, gt, isNull, sql } from "drizzle-orm";
@@ -25,7 +26,7 @@ export function agentConfig(env: NodeJS.ProcessEnv, request: Request) {
   const uri = new URL(redirect);
   if (new URL(origin).origin !== origin || !origin.startsWith("https://") || uri.protocol !== "https:" ||
       uri.username || uri.password || uri.search || uri.hash || uri.href !== redirect || /[?#]/.test(redirect)) return;
-  return { origin, client, redirect, pinned, pilotUser };
+  return { origin, client, redirect, pinned, pilotUser, writes: pinned && env.AGENT_CHATGPT_WRITES === "enabled" };
 }
 export type Config = NonNullable<ReturnType<typeof agentConfig>>;
 
@@ -49,13 +50,13 @@ export const registered = (config: Config) => and(eq(grants.clientId, config.cli
 export async function authorizeAgent(db: Database, config: Config, resource: string, header: string | null) {
   const token = header?.match(/^Bearer ([a-f0-9]{64})$/i)?.[1];
   if (!token) return 401;
-  const [owner] = await db.select({ userId: sessions.userId, workspaceId: workspaces.id,
+  const [owner] = await db.select({ userId: sessions.userId, workspaceId: workspaces.id, grantId: grants.id,
     scope: grants.scope, expiresAt: grants.expiresAt })
     .from(grants).innerJoin(sessions, eq(grants.sessionId, sessions.id))
     .innerJoin(workspaces, eq(sessions.userId, workspaces.ownerId))
     .where(and(eq(grants.tokenHash, digest(token)), registered(config), eq(grants.resource, resource),
       gt(grants.expiresAt, sql`now()`), liveSession()));
-  if (!owner || (config.pilotUser && owner.userId !== config.pilotUser) || (config.pinned && (owner.scope.length !== 1 || owner.scope[0] !== chatGPT.scope))) return 401;
+  if (!owner || (config.pilotUser && owner.userId !== config.pilotUser) || (config.pinned && !validPilotScopes(config.writes, owner.scope))) return 401;
   const minute = sql`date_trunc('minute', now())`;
   const [allowed] = await db.insert(agentUsage).values({ userId: owner.userId, minute, calls: 1 })
     .onConflictDoUpdate({ target: agentUsage.userId, set: {

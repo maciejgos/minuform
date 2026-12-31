@@ -121,13 +121,14 @@ test("Vercel Build Command runs Next only after the production guard passes", ()
         console.log("fixture metadata requested");
         const ledger = readMigrationFiles({migrationsFolder:"packages/server/drizzle"}).map(
           m => ({hash:m.hash, created_at:String(m.folderMillis)}));
-        if (process.env.FIXTURE_PENDING) ledger.splice(9);
+        if (process.env.FIXTURE_PENDING) ledger.splice(10);
         return Response.json([{ system:"123",database:"postgres",role:"supabase_read_only_user",ledger,
           ok:true,exposed:false,columns:[
             {relname:"agent_grants",signature:"id:uuid!,session_id:uuid!,client_id:text!,redirect_uri:text!,resource:text!,scope:text[]!,challenge:text!,state:text!,consent_hash:text,code_hash:text,consumed:integer!,token_hash:text,expires_at:timestamp with time zone!"},
             {relname:"agent_limits",signature:"bucket:integer!,minute:timestamp with time zone!,calls:integer!"},
             {relname:"agent_usage",signature:"user_id:uuid!,minute:timestamp with time zone!,calls:integer!"},
-            {relname:"agent_refresh_tokens",signature:"token_hash:text!,grant_id:uuid!,generation:integer!,used:boolean!,expires_at:timestamp with time zone!"}
+            {relname:"agent_refresh_tokens",signature:"token_hash:text!,grant_id:uuid!,generation:integer!,used:boolean!,expires_at:timestamp with time zone!"},
+            {relname:"agent_actions",signature:"id:uuid!,grant_id:uuid!,action:text!,args:jsonb!,expires_at:timestamp with time zone!,result:jsonb"}
           ]}]);
       };`);
     const env = { PATH: process.env.PATH, NODE_OPTIONS: "--import " + pathToFileURL(hook).href,

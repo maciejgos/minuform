@@ -4,7 +4,7 @@ import { readMigrationFiles } from "drizzle-orm/migrator";
 import pg from "pg";
 import { appliedSQL, expand, verifyApplied } from "./migrate.mjs";
 
-test("synthetic 0008 baseline, contested lock, atomic rollback, idempotence and drift", async () => {
+test("synthetic 0009 baseline, contested lock, atomic rollback, idempotence and drift", async () => {
   const url = new URL(process.env.DATABASE_URL_UNPOOLED);
   assert.equal(url.hostname, "127.0.0.1");
   assert.equal(url.search, "");
@@ -32,7 +32,7 @@ test("synthetic 0008 baseline, contested lock, atomic rollback, idempotence and 
       const {rows:[{id}]} = await db.query("SELECT system_identifier::text AS id FROM pg_control_system()");
       const target = { system: id, database: name, role: decodeURIComponent(url.username) };
       await db.query("CREATE SCHEMA drizzle; CREATE TABLE drizzle.__drizzle_migrations(id serial primary key, hash text not null, created_at bigint)");
-      for (const m of readMigrationFiles({migrationsFolder:"packages/server/drizzle"}).slice(0,9)) {
+      for (const m of readMigrationFiles({migrationsFolder:"packages/server/drizzle"}).slice(0,10)) {
         for (const sql of m.sql) await db.query(sql);
         await db.query("INSERT INTO drizzle.__drizzle_migrations(hash,created_at) VALUES ($1,$2)",[m.hash,m.folderMillis]);
       }
@@ -75,18 +75,18 @@ test("synthetic 0008 baseline, contested lock, atomic rollback, idempotence and 
       } finally { await other.end(); }
       assert.equal(writes,0);
       await assert.rejects(expand(db,target,() => { throw Error("no receipt"); }));
-      await db.query("CREATE INDEX agent_refresh_generation ON users (id)");
+      await db.query("CREATE INDEX agent_actions_expiry ON users (id)");
       await assert.rejects(expand(db,target,approve));
-      assert.equal((await db.query('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations')).rows[0].n,9);
-      assert.equal((await db.query("SELECT to_regclass('public.agent_refresh_tokens') AS t")).rows[0].t, null);
-      await db.query("DROP INDEX agent_refresh_generation");
+      assert.equal((await db.query('SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations')).rows[0].n,10);
+      assert.equal((await db.query("SELECT to_regclass('public.agent_actions') AS t")).rows[0].t, null);
+      await db.query("DROP INDEX agent_actions_expiry");
       await db.query(`
         GRANT SELECT ON public.users TO anon;
         ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT ON TABLES TO anon;
       `);
       await expand(db,target,approve);
       assert.equal((await db.query("SELECT has_table_privilege('anon','public.users','SELECT') AS allowed")).rows[0].allowed,true);
-      assert.equal((await db.query("SELECT has_table_privilege('anon','public.agent_refresh_tokens','SELECT') AS allowed")).rows[0].allowed,false);
+      assert.equal((await db.query("SELECT has_table_privilege('anon','public.agent_actions','SELECT') AS allowed")).rows[0].allowed,false);
       await expand(db,target,approve);
       assert.equal(writes,2);
       await verify();

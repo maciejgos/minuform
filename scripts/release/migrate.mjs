@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import pg from "pg";
 
-const approved = "e1195ab09267bc06255a8a3cf9aaa3128daec2889b5f0c84a25d9f90c1a3c4d3";
+const approved = "6f27d1b8e15ba4298ff33b9b26953a0b91bd2ffb8e2311d19c0f2f65d7f126bc";
 function requireSafe(ok) {
   if (!ok) throw new Error("Migration gate failed");
 }
@@ -92,29 +92,31 @@ const schemaSQL = `
         (SELECT count(*) FROM pg_catalog.pg_constraint WHERE convalidated AND
          (conrelid, conname) IN (
           ('public.agent_usage'::regclass, 'agent_usage_user_id_users_id_fk'),
+          ('public.agent_actions'::regclass, 'agent_actions_grant_id_agent_grants_id_fk'),
+          ('public.agent_actions'::regclass, 'agent_actions_pkey'),
           ('public.agent_refresh_tokens'::regclass, 'agent_refresh_tokens_grant_id_agent_grants_id_fk'),
           ('public.agent_refresh_tokens'::regclass, 'agent_refresh_tokens_pkey'),
           ('public.agent_grants'::regclass, 'agent_grants_session_id_sessions_id_fk'),
           ('public.agent_grants'::regclass, 'agent_grants_consent_hash_unique'),
           ('public.agent_grants'::regclass, 'agent_grants_code_hash_unique'),
-          ('public.agent_grants'::regclass, 'agent_grants_token_hash_unique'))) = 7 AS ok
+          ('public.agent_grants'::regclass, 'agent_grants_token_hash_unique'))) = 9 AS ok
   ), columns AS (
 
       SELECT relname, string_agg(attname||':'||format_type(atttypid,atttypmod)||
         CASE WHEN attnotnull THEN '!' ELSE '' END, ',' ORDER BY attnum) AS signature
       FROM pg_catalog.pg_attribute JOIN pg_catalog.pg_class ON attrelid=pg_catalog.pg_class.oid
       WHERE relnamespace='public'::regnamespace AND relkind='r' AND relrowsecurity AND attnum>0 AND NOT attisdropped
-        AND relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens')
+        AND relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens','agent_actions')
       GROUP BY relname
   ), exposed AS (
 
       SELECT 1 FROM pg_catalog.pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) acl
       WHERE c.relnamespace='public'::regnamespace
-        AND c.relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens') AND acl.grantee=0
+        AND c.relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens','agent_actions') AND acl.grantee=0
       UNION ALL
       SELECT 1 FROM pg_catalog.pg_class c CROSS JOIN pg_catalog.pg_roles r
       WHERE c.relnamespace='public'::regnamespace
-        AND c.relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens')
+        AND c.relname IN ('agent_grants','agent_limits','agent_usage','agent_refresh_tokens','agent_actions')
         AND r.rolname IN ('anon','authenticated','service_role')
         AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
           OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))
@@ -122,7 +124,7 @@ const schemaSQL = `
       SELECT 1 FROM pg_catalog.pg_class c JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid
       CROSS JOIN LATERAL aclexplode(a.attacl) acl
       WHERE c.relnamespace='public'::regnamespace
-        AND c.relname IN ('agent_grants','agent_usage','agent_limits','agent_refresh_tokens') AND acl.grantee=0
+        AND c.relname IN ('agent_grants','agent_usage','agent_limits','agent_refresh_tokens','agent_actions') AND acl.grantee=0
       LIMIT 1
   )
   SELECT schema_check.ok, (SELECT coalesce(json_agg(columns), '[]') FROM columns) AS columns,
@@ -135,13 +137,14 @@ function checkSchema({ ok, columns, exposed }) {
   requireSafe(signatures.agent_grants === "id:uuid!,session_id:uuid!,client_id:text!,redirect_uri:text!,resource:text!,scope:text[]!,challenge:text!,state:text!,consent_hash:text,code_hash:text,consumed:integer!,token_hash:text,expires_at:timestamp with time zone!" &&
     signatures.agent_limits === "bucket:integer!,minute:timestamp with time zone!,calls:integer!" &&
     signatures.agent_usage === "user_id:uuid!,minute:timestamp with time zone!,calls:integer!" &&
-    signatures.agent_refresh_tokens === "token_hash:text!,grant_id:uuid!,generation:integer!,used:boolean!,expires_at:timestamp with time zone!");
+    signatures.agent_refresh_tokens === "token_hash:text!,grant_id:uuid!,generation:integer!,used:boolean!,expires_at:timestamp with time zone!" &&
+    signatures.agent_actions === "id:uuid!,grant_id:uuid!,action:text!,args:jsonb!,expires_at:timestamp with time zone!,result:jsonb");
 }
 
 export const appliedSQL = `
   WITH secured AS (${schemaSQL}), ledger AS (
     SELECT id, hash, created_at::text AS created_at
-    FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 11
+    FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 12
   )
   SELECT system_identifier::text AS system, current_database() AS database,
     current_user AS role,
@@ -183,21 +186,21 @@ export async function expand(client, target, beforeWrite) {
     await client.query("LOCK TABLE drizzle.__drizzle_migrations IN SHARE ROW EXCLUSIVE MODE");
     async function ledger() {
       const { rows } = await client.query(
-        "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 11");
-      requireSafe([9, 10].includes(rows.length) && rows.every((r, i) =>
+        "SELECT hash, created_at FROM drizzle.__drizzle_migrations ORDER BY id LIMIT 12");
+      requireSafe([10, 11].includes(rows.length) && rows.every((r, i) =>
         r.hash === migrations[i].hash && String(r.created_at) === String(migrations[i].folderMillis)));
       return rows.length;
     }
-    if (await ledger() === 9) {
+    if (await ledger() === 10) {
       await beforeWrite();
-      for (const m of migrations.slice(9)) {
+      for (const m of migrations.slice(10)) {
         for (const sql of m.sql) await client.query(sql);
         await client.query("INSERT INTO drizzle.__drizzle_migrations(hash,created_at) VALUES ($1,$2)",
           [m.hash, m.folderMillis]);
       }
 
     }
-    requireSafe(await ledger() === 10);
+    requireSafe(await ledger() === 11);
     checkSchema((await client.query(schemaSQL)).rows[0]);
     await client.query("COMMIT");
   } catch (error) {

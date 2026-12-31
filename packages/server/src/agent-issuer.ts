@@ -1,3 +1,4 @@
+import { pilotScopes, validPilotScopes, writeScopes } from "./agent-pilot.ts";
 import { chatGPT, checkChatGPTClient } from "./chatgpt-client.ts";
 import { randomUUID } from "node:crypto";
 import OAuth from "@node-oauth/oauth2-server";
@@ -13,6 +14,9 @@ import { agentGrants as grants, agentRefreshTokens as refreshTokens, sessions } 
 const headers = { "Cache-Control": "no-store", "Referrer-Policy": "no-referrer" };
 const error = (status = 400, error = "invalid_request") => Response.json({ error }, { status, headers });
 const permissions = new Map<string, string>(Object.values(operations).map(([scope, , description]) => [scope, description]));
+for (const [action, scope] of Object.entries(writeScopes)) {
+  permissions.set(scope, `Request ${action.replaceAll("_", " ")} for human approval in Minuform.`);
+}
 const validScopes = (scopes?: string[]) => !!scopes?.length && scopes.every(scope => permissions.has(scope));
 const resources = (config: Config) => config.pinned ? [config.origin + "/mcp"] : [config.origin + "/mcp", config.origin + "/api/v1/agent"];
 type Grant = typeof grants.$inferSelect;
@@ -31,7 +35,7 @@ export function discovery(request: Request) {
     token_endpoint: issuer + "/oauth/token", revocation_endpoint: issuer + "/oauth/revoke",
     response_types_supported: ["code"], grant_types_supported: config.pinned ? ["authorization_code", "refresh_token"] : ["authorization_code"],
     token_endpoint_auth_methods_supported: ["none"], revocation_endpoint_auth_methods_supported: ["none"],
-    code_challenge_methods_supported: ["S256"], scopes_supported: config.pinned ? [chatGPT.scope] : [...permissions.keys()] }, { headers });
+    code_challenge_methods_supported: ["S256"], scopes_supported: config.pinned ? pilotScopes(config.writes) : Object.values(operations).map(([scope]) => scope) }, { headers });
 }
 
 // Authorization and exchange each hold the corresponding grant row lock.
@@ -43,7 +47,7 @@ function provider(db: Database, config: Config, grant: Grant, permitsRefresh: bo
   const codeHash = permitsRefresh ? refreshCodeHash : digest;
   const model: OAuth.AuthorizationCodeModel = {
     async getClient(id, secret) { return id === client.id && !secret ? client : false; },
-    async validateScope(_user, _client, scopes) { return validScopes(scopes) ? scopes : false; },
+    async validateScope(_user, _client, scopes) { return (config.pinned ? validPilotScopes(config.writes, scopes ?? []) : validScopes(scopes)) ? scopes : false; },
     async saveAuthorizationCode(code) {
       await db.update(grants).set({ codeHash: codeHash(code.authorizationCode), consentHash: null,
         expiresAt: code.expiresAt }).where(row);
@@ -84,7 +88,7 @@ async function consent(db: Database, config: Config, sessionId: string, params: 
     code_challenge_method !== "S256" || !/^[A-Za-z0-9_-]{43}$/.test(code_challenge ?? "") ||
     !state || !/^[ -~]{1,1024}$/.test(state) || !resources(config).includes(resource)) return error();
   if (!validScopes(scopes) || new Set(scopes).size !== scopes.length) return error(400, "invalid_scope");
-  if (config.pinned && scope !== chatGPT.scope) return error(400, "invalid_scope");
+  if (config.pinned ? !validPilotScopes(config.writes, scopes) : scopes.some(s => Object.values(writeScopes).some(write => write === s))) return error(400, "invalid_scope");
   if (config.pinned && !await checkChatGPTClient()) return error(503, "temporarily_unavailable");
   const handle = randomSecret();
   await db.delete(grants).where(and(lt(grants.expiresAt, sql`now()`),
@@ -115,7 +119,8 @@ async function decide(db: Database, config: Config, sessionId: string, params: U
     const [grant] = await tx.select().from(grants).where(and(registered(config), eq(grants.sessionId, sessionId),
       versioned ? or(legacy, eq(grants.consentHash, versioned)) : legacy,
       gt(grants.expiresAt, sql`now()`))).for("update");
-    if (!grant || !resources(config).includes(grant.resource)) return error();
+    if (!grant || !resources(config).includes(grant.resource) ||
+        (config.pinned && !validPilotScopes(config.writes, grant.scope))) return error();
     const redirect = new URL(config.redirect);
     redirect.searchParams.set("state", grant.state);
     redirect.searchParams.set("iss", config.origin);
@@ -147,7 +152,7 @@ async function exchange(db: Database, config: Config, params: URLSearchParams) {
         config.pilotUser ? eq(sessions.userId, config.pilotUser) : undefined,
         liveSession(), or(gt(grants.expiresAt, sql`now()`), and(eq(grants.consumed, 1), liveFamily))))
       .for("update", { of: [grants, sessions] });
-    if (!row || (config.pinned && (row.grant.scope.length !== 1 || row.grant.scope[0] !== chatGPT.scope))) {
+    if (!row || (config.pinned && !validPilotScopes(config.writes, row.grant.scope))) {
       return error(400, "invalid_grant");
     }
     if (row.grant.consumed) {
@@ -208,11 +213,12 @@ export async function issuerRequest(request: Request, getDatabase: () => Databas
       const resource = config.origin + "/mcp";
       if ((params.has("resource") && params.get("resource") !== resource) ||
           (params.has("redirect_uri") && params.get("redirect_uri") !== config.redirect)) return error();
-      if (params.has("scope") && params.get("scope") !== chatGPT.scope) return error(400, "invalid_scope");
+      if (params.has("scope") && !validPilotScopes(config.writes, params.get("scope")!.split(" "))) return error(400, "invalid_scope");
       const token = params.get("refresh_token");
       if (!token || !/^rt_[a-f0-9]{64}$/.test(token)) return error(400, "invalid_grant");
-      const result = await rotateRefresh(db, config, token, resource);
-      return result ? Response.json(result, { headers: { ...headers, Pragma: "no-cache" } }) : error(400, "invalid_grant");
+      const result = await rotateRefresh(db, config, token, resource, params.get("scope")?.split(" "));
+      return result === "invalid_scope" ? error(400, result) : result
+        ? Response.json(result, { headers: { ...headers, Pragma: "no-cache" } }) : error(400, "invalid_grant");
     }
     if (endpoint !== "revoke" || !params.get("token")) return error();
     const hash = digest(params.get("token")!);

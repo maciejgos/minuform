@@ -30,3 +30,7 @@ The only planned tool is `list_trackable_projects`. It returns eligible project 
 | Expiry or revoked access | Discard stale results and reconnect only once the pilot is available. |
 
 References include [OpenAI packaging](https://developers.openai.com/plugins/build/plugins), [authentication](https://developers.openai.com/plugins/build/auth) and [connection and evaluation](https://developers.openai.com/plugins/deploy/connect-chatgpt).
+
+## Optional write pilot
+
+Projects-only stays the default. After separately approved activation and fresh consent, optional client/project and timer tools prepare actions for explicit approval on Minuform's site. The text-only drafting and review skills remain text-only. See [the proposed permissions and release plan](../../docs/MF-85.md).
