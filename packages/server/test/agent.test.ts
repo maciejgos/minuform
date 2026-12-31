@@ -300,7 +300,13 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
   for (const decision of ["deny", "allow"]) {
     const page = await begin();
     assert.equal(page.status, 200);
-    const consent = (await page.text()).match(/name="consent" value="([^"]+)"/)?.[1];
+    const html = await page.text();
+    assert.match(html, /<h1>Allow ChatGPT to access Minuform\?<\/h1>/);
+    assert.match(html, /Verified client origin\s*<span class="origin">https:\/\/chatgpt\.com<\/span>/);
+    assert.ok(!html.includes(chatGPT.client));
+    assert.match(html, /See projects available for tracking/);
+    assert.doesNotMatch(html, /Request to create a client/);
+    const consent = html.match(/name="consent" value="([^"]+)"/)?.[1];
     assert.ok(consent);
     const redirect = await post("authorize", { decision, consent });
     assert.equal(redirect.status, 303);
@@ -476,7 +482,10 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.equal((await (await propose("create_client", { ...createClient, name: "Changed" })).json()).result.isError, true);
     assert.equal((await (await propose("create_client", { ...createClient, workspaceId: randomUUID() })).json()).result.isError, true);
     const review = await get(createClient.requestId);
-    assert.match(await review.text(), /&lt;Synthetic &amp; client&gt;/);
+    const reviewHtml = await review.text();
+    assert.match(reviewHtml, /&lt;Synthetic &amp; client&gt;/);
+    assert.match(reviewHtml, /<h1>Review client creation<\/h1>/);
+    assert.match(reviewHtml, /href="\/">Leave without approving/);
     assert.deepEqual((await (await call("list_clients", writer.access_token)).json()).result.structuredContent.clients, []);
     const stranger = await auth.complete("https://accounts.google.com", randomUUID(), null);
     const strangerAccount = await auth.current(stranger.secret, "web");

@@ -1,3 +1,4 @@
+import { agentPage, escapeHtml } from "./agent-page.ts";
 import { pilotScopes, validPilotScopes, writeScopes } from "./agent-pilot.ts";
 import { chatGPT, checkChatGPTClient } from "./chatgpt-client.ts";
 import { randomUUID } from "node:crypto";
@@ -74,11 +75,15 @@ function provider(db: Database, config: Config, grant: Grant, permitsRefresh: bo
     requireClientAuthentication: { authorization_code: false }, authenticateHandler: { handle: () => user } });
 }
 
-function html(content: string, status = 200) {
-  return new Response('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Minuform access</title><main>' +
-    content + '</main></html>', { status, headers: { ...headers, "Referrer-Policy": "origin", "Content-Type": "text/html; charset=utf-8",
-    "X-Frame-Options": "DENY", "Content-Security-Policy": "default-src 'none'; frame-ancestors 'none'; base-uri 'none'" } });
-}
+const permissionCopy: Readonly<Record<string, string>> = {
+  "projects:read": "See projects available for tracking.",
+  "clients:read": "See clients available for new work.",
+  "timer:read": "See your current timer and its status.",
+  "clients:create": "Request to create a client.",
+  "projects:create": "Request to create a non-billable project.",
+  "timer:start": "Request to start a non-billable timer.",
+  "timer:stop": "Request to stop a non-billable timer and save the elapsed time.",
+};
 
 async function consent(db: Database, config: Config, sessionId: string, params: URLSearchParams) {
   const { client_id, redirect_uri, resource, scope, code_challenge, code_challenge_method, response_type, state } =
@@ -97,16 +102,23 @@ async function consent(db: Database, config: Config, sessionId: string, params: 
   await db.insert(grants).values({ id: randomUUID(), sessionId, clientId: client_id, redirectUri: redirect_uri,
     resource, scope: scopes, challenge: code_challenge, state, consentHash: config.pinned ? refreshConsentHash(handle) : digest(handle),
     expiresAt: new Date(Date.now() + 300000) });
-  // Only configured identifiers, validated scope labels and random base64url appear in HTML.
-  return html(`<h1>Allow ${config.client} to access Minuform?</h1>
-    <p>${new URL(config.redirect).hostname} requests ${resource.endsWith("/mcp") ? "MCP" : "REST"} access
-    to your signed-in account ${config.pinned
-      ? "for up to seven days, ending when this Minuform session expires or is revoked."
-      : "for up to 15 minutes."}</p>
-    <ul>${scopes.map(s => `<li>${s} — ${permissions.get(s)}</li>`).join("")}</ul>
-    <p>Sign out to end access early.</p>
+  const origin = new URL(config.pinned ? chatGPT.client : config.redirect).origin;
+  const client = config.pinned ? "ChatGPT" : config.client;
+  const reviewsWrites = scopes.some(scope => Object.values<string>(writeScopes).includes(scope));
+  return agentPage("access", `Allow ${client} to access Minuform?`, `
+    <p class="muted">${config.pinned ? "Verified client origin" : "Redirect origin"}
+      <span class="origin">${escapeHtml(origin)}</span></p>
+    <h2>Requested permissions</h2>
+    <ul class="permissions" role="list">${scopes.map(scope =>
+      `<li>${escapeHtml(permissionCopy[scope] ?? permissions.get(scope)!)}</li>`).join("")}</ul>
+    ${reviewsWrites ? '<p>Review and approve each requested change separately in Minuform.</p>' : ""}
+    <p class="muted">${config.pinned
+      ? "ChatGPT can renew 15-minute access for up to seven days while this Minuform session is active."
+      : "Access lasts up to 15 minutes."} Sign out of this Minuform session to end access early.</p>
     <form method="post" action="/oauth/authorize"><input type="hidden" name="consent" value="${handle}">
-    <button name="decision" value="deny">Deny</button> <button name="decision" value="allow">Allow access</button></form>`);
+      <button name="decision" value="deny">Deny</button>
+      <button class="primary" name="decision" value="allow">Allow access</button>
+    </form>`);
 }
 
 async function decide(db: Database, config: Config, sessionId: string, params: URLSearchParams) {
@@ -197,11 +209,11 @@ export async function issuerRequest(request: Request, getDatabase: () => Databas
       if (!session) {
         const resume = Buffer.from(params.toString()).toString("base64url");
         if (get && config.pinned && resume.length <= 3000) {
-          return html(`<h1>Sign in to Minuform</h1><form method="post" action="/api/v1/auth/google/start">
+          return agentPage("access", "Sign in to Minuform", `<p>Sign in to review the requested permissions.</p><form method="post" action="/api/v1/auth/google/start">
             <input type="hidden" name="agent_consent" value="${resume}">
             <button>Sign in with Google</button></form>`, 401);
         }
-        return html('<h1>Sign in to Minuform</h1><p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
+        return agentPage("access", "Sign in to Minuform", '<p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
       }
       if (config.pilotUser && session.userId !== config.pilotUser) return error(403, "access_denied");
       return await (get ? consent : decide)(db, config, session.sessionId, params);
