@@ -45,7 +45,12 @@ export async function agentRequest(request: Request, getDatabase: () => Database
       : names;
     const grant = await authorizeAgent(db, config, config.origin + path, authorization);
     const challenge = 'Bearer resource_metadata="' + config.origin + '/.well-known/oauth-protected-resource' + path + '"';
-    const scope = typeof target === "string" && approved.includes(target as Tool)
+    // A fresh link to the private write pilot needs consent for its tool catalog.
+    // Stale credentials and individual calls keep their narrower challenges.
+    const initialDiscovery = config.pinned && config.writes && path === "/mcp"
+      && !request.headers.has("authorization") && request.method === "POST"
+      && (body?.method === "initialize" || body?.method === "tools/list");
+    const scope = initialDiscovery ? approvedScopes.join(" ") : typeof target === "string" && approved.includes(target as Tool)
       ? tools[target as Tool][0] : "projects:read";
     if (typeof grant === "number") return fail(grant, grant === 401 ? { "WWW-Authenticate": challenge + ', scope="' + scope + '"' + (authorization ? ', error="invalid_token"' : "") } :
       grant === 429 ? { "Retry-After": "60" } : {});
