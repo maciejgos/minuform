@@ -36,19 +36,24 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     if (request.headers.has("origin") && request.headers.get("origin") !== config.origin) return fail(403);
     const db = getDatabase();
     if (!await admit(db, request)) return fail(429, { "Retry-After": "60" });
-    const body = request.headers.has("authorization") ? await bodyOf(request) : undefined;
-    const grant = await authorizeAgent(db, config, config.origin + path, request.headers.get("authorization"));
+    const authorization = request.headers.get("authorization");
+    const body = authorization || config.pinned ? await bodyOf(request) : undefined;
+    const target = path === "/mcp" ? body?.method === "tools/call" ? body.params?.name : undefined : operation;
+    const approvedScopes = pilotScopes(config.writes);
+    const approved = config.pinned
+      ? (Object.keys(tools) as Tool[]).filter(name => approvedScopes.includes(tools[name][0]))
+      : names;
+    const grant = await authorizeAgent(db, config, config.origin + path, authorization);
     const challenge = 'Bearer resource_metadata="' + config.origin + '/.well-known/oauth-protected-resource' + path + '"';
-    const scope = operation && Object.hasOwn(operations, operation) ? operations[operation as Operation][0] : "projects:read";
-    if (typeof grant === "number") return fail(grant, grant === 401 ? { "WWW-Authenticate": challenge + ', scope="' + scope + '"' } :
+    const scope = typeof target === "string" && approved.includes(target as Tool)
+      ? tools[target as Tool][0] : "projects:read";
+    if (typeof grant === "number") return fail(grant, grant === 401 ? { "WWW-Authenticate": challenge + ', scope="' + scope + '"' + (authorization ? ', error="invalid_token"' : "") } :
       grant === 429 ? { "Retry-After": "60" } : {});
     if (!body || typeof body !== "object" || Array.isArray(body)) return fail(400);
-    const available = config.writes && path === "/mcp" ? [...names, ...Object.keys(actionTools) as (keyof typeof actionTools)[]] : names;
-    const permitted = available.filter(name => grant.scopes.has(tools[name][0]));
-    const target = path === "/mcp" ? body.method === "tools/call" ? body.params?.name : undefined : operation;
-    if (target !== undefined && !permitted.includes(target)) {
-      if (config.pinned || !names.includes(target)) return fail(404);
-      return fail(403, { "WWW-Authenticate": challenge + ', error="insufficient_scope", scope="' + operations[target as Operation][0] + '"' });
+    const permitted = approved.filter(name => grant.scopes.has(tools[name][0]));
+    if (target !== undefined && !approved.includes(target)) return fail(404);
+    if (!config.pinned && target !== undefined && !permitted.includes(target)) {
+      return fail(403, { "WWW-Authenticate": challenge + ', error="insufficient_scope", scope="' + scope + '"' });
     }
     const invoke = (name: Operation, input: unknown) => db.transaction(tx =>
       runOperation(tx, grant, name, input), { isolationLevel: "repeatable read", accessMode: "read only" });
@@ -58,14 +63,26 @@ export async function agentRequest(request: Request, getDatabase: () => Database
       return typeof result === "number" ? fail(result) : Response.json(result, { headers });
     }
     const server = new Server({ name: "minuform", version: "1.0.0" }, { capabilities: { tools: {} } });
-    server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: permitted.map(name => {
+    // Only a valid pilot grant sees this static allowlist. Tool discovery does
+    // not confer permission to invoke a tool or include any workspace data.
+    server.setRequestHandler(ListToolsRequestSchema, () => ({ tools: (config.pinned ? approved : permitted).map(name => {
       const [scope, schema, description] = tools[name];
+      const securitySchemes = [{ type: "oauth2", scopes: [scope] }];
       return { name, description, inputSchema: { ...z.toJSONSchema(schema, { io: "input" }), type: "object" as const },
         annotations: { readOnlyHint: !isAction(name), idempotentHint: true, openWorldHint: false },
-        securitySchemes: [{ type: "oauth2", scopes: [scope] }] };
+        securitySchemes, _meta: { securitySchemes } };
     }) }));
+    let stepUp: string | undefined;
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const name = params.name as Tool;
+      if (config.pinned && approved.includes(name) && !permitted.includes(name)) {
+        // MCP clients can use the HTTP challenge; OpenAI hosts also recognize
+        // the same challenge mirrored in the tool result.
+        const requested = [...grant.scopes, tools[name][0]].join(" ");
+        stepUp = challenge + ', error="insufficient_scope", error_description="Approve the required Minuform permission", scope="' + requested + '"';
+        return { isError: true, content: [{ type: "text", text: "Approve the required Minuform permission." }],
+          _meta: { "mcp/www_authenticate": [stepUp] } };
+      }
       if (permitted.includes(name)) {
         const result = await (isAction(name) ? prepareAction(db, config, grant, name, params.arguments ?? {})
           : invoke(name, params.arguments ?? {})).catch(() => 503);
@@ -79,6 +96,10 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     try {
       const response = await transport.handleRequest(request, { parsedBody: body });
       response.headers.set("Cache-Control", "no-store");
+      if (stepUp) {
+        response.headers.set("WWW-Authenticate", stepUp);
+        return new Response(response.body, { status: 403, headers: response.headers });
+      }
       return response;
     } finally { await server.close(); }
   } catch { return fail(503); }
