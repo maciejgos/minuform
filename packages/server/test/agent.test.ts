@@ -498,6 +498,15 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.equal((await approve(revokeId, revokeProof)).status, 404);
     assert.equal((await post("revoke", { client_id: chatGPT.client, token: writer.refresh_token })).status, 200);
     assert.equal((await approve(revokeId, revokeProof)).status, 404);
+    const racer = await mint(undefined, "projects:read clients:create");
+    const raceId = randomUUID();
+    await propose("create_client", { requestId: raceId, name: "Approval revocation race" }, racer.access_token);
+    const raceProof = await confirmation(raceId);
+    const [approvedRace, revokedRace] = await Promise.all([approve(raceId, raceProof),
+      post("revoke", { client_id: chatGPT.client, token: racer.refresh_token })]);
+    assert.ok([200, 404].includes(approvedRace.status));
+    assert.equal(revokedRace.status, 200);
+    assert.equal((await approve(raceId, raceProof)).status, 404);
     delete process.env.AGENT_CHATGPT_WRITES;
     assert.equal((await refresh(writer.refresh_token)).status, 400);
     assert.equal((await call("list_trackable_projects", old.access_token)).status, 200);

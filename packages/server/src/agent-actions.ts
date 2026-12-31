@@ -141,8 +141,14 @@ export async function reviewAction(request: Request, getDatabase: () => Database
     return await db.transaction(async tx => {
       // Match account and catalog lock order before locking the authorization rows.
       await tx.select({ id: workspaces.id }).from(workspaces).where(eq(workspaces.id, session.workspaceId)).for("update");
-      const [row] = await boundProposal(tx, config, id, sessionId).for("update", { of: [agentActions, agentGrants, sessions] });
-      if (!row || !mayApprove(row)) return page("Action expired or unavailable.", 404);
+      const [pending] = await boundProposal(tx, config, id, sessionId);
+      if (!pending || !mayApprove(pending)) return page("Action expired or unavailable.", 404);
+      // Grant revocation cascades into proposals, so take the grant lock first.
+      const [lockedGrant] = await tx.select({ id: agentGrants.id }).from(agentGrants)
+        .where(eq(agentGrants.id, pending.proposal.grantId)).for("update");
+      if (!lockedGrant) return page("Action expired or unavailable.", 404);
+      const [row] = await boundProposal(tx, config, id, sessionId).for("update", { of: [agentActions, sessions] });
+      if (!row || row.proposal.grantId !== lockedGrant.id || !mayApprove(row)) return page("Action expired or unavailable.", 404);
       if (row.proposal.result) return page("This approval has already been processed.", 200);
       const now = Date.now();
       if (Math.min(row.proposal.expiresAt.getTime(), row.sessionEnd.getTime(), row.accessEnd.getTime(), row.grantEnd.getTime()) <= now) {
