@@ -485,12 +485,7 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     const reviewHtml = await review.text();
     assert.match(reviewHtml, /&lt;Synthetic &amp; client&gt;/);
     assert.match(reviewHtml, /<h1>Review client creation<\/h1>/);
-    assert.match(reviewHtml, /name="decision" value="deny">Decline/);
-    const decline = await reviewAction(new Request(origin + "/agent/actions/" + createClient.requestId, {
-      method: "POST", headers: { origin },
-      body: new URLSearchParams({ decision: "deny", confirmation: await confirmation(createClient.requestId) }),
-    }), () => db, createClient.requestId, secret);
-    assert.equal(decline.status, 403);
+    assert.match(reviewHtml, /href="\/">Leave without approving/);
     assert.deepEqual((await (await call("list_clients", writer.access_token)).json()).result.structuredContent.clients, []);
     const stranger = await auth.complete("https://accounts.google.com", randomUUID(), null);
     const strangerAccount = await auth.current(stranger.secret, "web");

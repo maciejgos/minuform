@@ -111,14 +111,14 @@ const actionTitle = {
 } as const;
 
 function page(text: string, status: number, review?: { title: string; confirmation: string }) {
-  if (review) return agentPage(review.title, `<p>${escapeHtml(text)}</p>
+  if (review) return agentPage("action", review.title, `<p>${escapeHtml(text)}</p>
     <p class="muted">Approve in this Minuform session while the request is still open. Requests expire within five minutes.</p>
     <form method="post"><input type="hidden" name="confirmation" value="${review.confirmation}">
-      <button name="decision" value="deny">Decline</button>
+      <a class="button" href="/">Leave without approving</a>
       <button class="primary" name="decision" value="approve">Approve action</button>
     </form>`, status);
   const title = status === 200 ? "Approval result" : "Approval unavailable";
-  return agentPage(title, `<p>${escapeHtml(text)}</p>`, status);
+  return agentPage("action", title, `<p>${escapeHtml(text)}</p>`, status);
 }
 
 export async function reviewAction(request: Request, getDatabase: () => Database, id: string, webSecret?: string) {

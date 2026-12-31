@@ -38,10 +38,10 @@ p { margin: 0 0 .75rem; }
 .permissions { list-style: none; margin: 0 0 1.25rem; padding: 0; border-block-end: 1px solid var(--rule); }
 .permissions li { border-block-start: 1px solid var(--rule); padding: .625rem 0; }
 form { display: flex; flex-wrap: wrap; gap: .625rem; margin-block-start: 1.5rem; }
-button { flex: 1 1 9rem; min-block-size: 2.75rem; border: 1px solid var(--control); border-radius: .5rem; padding: .55rem 1rem; font: inherit; font-weight: 650; background: var(--paper); color: var(--ink); cursor: pointer; }
+.button, button { flex: 1 1 9rem; min-block-size: 2.75rem; border: 1px solid var(--control); border-radius: .5rem; padding: .55rem 1rem; font: inherit; font-weight: 650; background: var(--paper); color: var(--ink); cursor: pointer; text-align: center; text-decoration: none; }
 button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
 a { color: var(--accent); text-underline-offset: .18em; }
-button:hover { text-decoration: underline; text-underline-offset: .18em; }
+button:hover, .button:hover { text-decoration: underline; text-underline-offset: .18em; }
 :where(a, button):focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
 @media (forced-colors: active) { button { border-color: ButtonText; } }
 `;
@@ -50,8 +50,9 @@ const styleHash = createHash("sha256").update(style).digest("base64");
 export const escapeHtml = (value: string) => value.replace(/[&<>"']/g, character =>
   ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character]!);
 
-export function agentPage(title: string, content: string, status = 200) {
+export function agentPage(kind: "access" | "action", title: string, content: string, status = 200) {
   const heading = escapeHtml(title);
+  const formPolicy = kind === "action" ? " form-action 'self';" : "";
   return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <title>${heading} · Minuform</title><style>${style}</style></head><body><main>
@@ -60,6 +61,6 @@ export function agentPage(title: string, content: string, status = 200) {
     </svg>minuform</div><h1>${heading}</h1>${content}</main></body></html>`, {
     status, headers: { "Cache-Control": "no-store", "Referrer-Policy": "origin",
       "Content-Type": "text/html; charset=utf-8", "X-Frame-Options": "DENY",
-      "Content-Security-Policy": `default-src 'none'; style-src 'sha256-${styleHash}'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'` },
+      "Content-Security-Policy": `default-src 'none'; style-src 'sha256-${styleHash}';${formPolicy} frame-ancestors 'none'; base-uri 'none'` },
   });
 }

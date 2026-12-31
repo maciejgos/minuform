@@ -105,7 +105,7 @@ async function consent(db: Database, config: Config, sessionId: string, params: 
   const origin = new URL(config.pinned ? chatGPT.client : config.redirect).origin;
   const client = config.pinned ? "ChatGPT" : config.client;
   const reviewsWrites = scopes.some(scope => Object.values<string>(writeScopes).includes(scope));
-  return agentPage(`Allow ${client} to access Minuform?`, `
+  return agentPage("access", `Allow ${client} to access Minuform?`, `
     <p class="muted">${config.pinned ? "Verified client origin" : "Redirect origin"}
       <span class="origin">${escapeHtml(origin)}</span></p>
     <h2>Requested permissions</h2>
@@ -209,11 +209,11 @@ export async function issuerRequest(request: Request, getDatabase: () => Databas
       if (!session) {
         const resume = Buffer.from(params.toString()).toString("base64url");
         if (get && config.pinned && resume.length <= 3000) {
-          return agentPage("Sign in to Minuform", `<p>Sign in to review the requested permissions.</p><form method="post" action="/api/v1/auth/google/start">
+          return agentPage("access", "Sign in to Minuform", `<p>Sign in to review the requested permissions.</p><form method="post" action="/api/v1/auth/google/start">
             <input type="hidden" name="agent_consent" value="${resume}">
             <button>Sign in with Google</button></form>`, 401);
         }
-        return agentPage("Sign in to Minuform", '<p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
+        return agentPage("access", "Sign in to Minuform", '<p><a href="/sign-in" target="_blank" rel="noopener">Sign in</a> in another tab, then reload this page.</p>', 401);
       }
       if (config.pilotUser && session.userId !== config.pilotUser) return error(403, "access_denied");
       return await (get ? consent : decide)(db, config, session.sessionId, params);
