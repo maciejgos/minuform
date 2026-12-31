@@ -438,7 +438,6 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.equal(targeted.status, 401);
     assert.match(targeted.headers.get("WWW-Authenticate")!, /scope="clients:create".*invalid_token/);
     const stepped = await mint(undefined, requested);
-    assert.equal((await (await call("start_timer", stepped.access_token)).json()).result.isError, true);
     assert.equal((await (await call("create_client", old.access_token)).json()).result.isError, true);
     assert.equal((await refresh(old.refresh_token, { scope: "projects:read clients:create" })).status, 400);
     const writer = await mint(undefined, "projects:read clients:read timer:read clients:create projects:create timer:start timer:stop");
@@ -503,6 +502,11 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     await propose("create_project", { requestId: projectId, name: "Synthetic human project", clientId: createClient.requestId });
     assert.equal((await approve(projectId, await confirmation(projectId))).status, 200);
     const startId = randomUUID();
+    const ungrantedTimer = await propose("start_timer", { requestId: startId, projectId }, stepped.access_token);
+    assert.equal(ungrantedTimer.status, 200);
+    assert.match(ungrantedTimer.headers.get("WWW-Authenticate")!, /scope="projects:read clients:create timer:start"/);
+    assert.equal((await ungrantedTimer.json()).result.isError, true);
+    assert.equal((await db.select().from(agentActions).where(eq(agentActions.id, startId))).length, 0);
     await propose("start_timer", { requestId: startId, projectId });
     assert.equal((await (await call("read_timer", writer.access_token)).json()).result.structuredContent.active, null);
     const startProof = await confirmation(startId);
