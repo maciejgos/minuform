@@ -98,7 +98,7 @@ export function catalogService(db: Database) {
       if (workspace) return resolveWorkCategory(await recordsAt(db, workspace.id, at), startMs, projectId, taskId);
     },
 
-    async save(actorId: string, workspaceId: string, key: string, input: unknown): Promise<CatalogMutationResponse> {
+    async save(actorId: string, workspaceId: string, key: string, input: unknown, createUnique = false): Promise<CatalogMutationResponse> {
       if (!uuid.test(actorId) || !uuid.test(workspaceId)) return error("not_found", "Workspace not found");
       if (!uuid.test(key) || !input || typeof input !== "object" || Array.isArray(input)) {
         return error("validation", "Invalid catalog request");
@@ -150,6 +150,12 @@ export function catalogService(db: Database) {
         // Archived projects also count. Catalog records are never deleted.
         if (firstProject && records.some(record => record.kind === "project")) {
           return error("onboarding_complete", "A first project already exists in this workspace.");
+        }
+
+        if (createUnique && (fields.kind === "client" || fields.kind === "project") && records.some(record =>
+          record.kind === fields.kind && record.name.toLowerCase() === fields.name.toLowerCase() &&
+          (record.kind !== "project" || fields.kind !== "project" || record.clientId === fields.clientId))) {
+          return error("stale_version", "A record with this name already exists.");
         }
 
         const current = records.find(record => record.id === id);

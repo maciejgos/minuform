@@ -147,3 +147,14 @@ export const agentRefreshTokens = pgTable("agent_refresh_tokens", {
   used: boolean().notNull().default(false),
   expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
 }, table => [uniqueIndex("agent_refresh_generation").on(table.grantId, table.generation)]).enableRLS();
+
+// The web owner confirms the immutable proposal. A stored result makes form
+// retries safe alongside the existing workspace mutation receipts.
+export const agentActions = pgTable("agent_actions", {
+  id: uuid().primaryKey(),
+  grantId: uuid("grant_id").notNull().references(() => agentGrants.id, { onDelete: "cascade" }),
+  action: text().notNull(),
+  args: jsonb().$type<Record<string, unknown>>().notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+  result: jsonb().$type<Record<string, unknown>>(),
+}, table => [index("agent_actions_expiry").on(table.expiresAt), index("agent_actions_grant").on(table.grantId)]).enableRLS();

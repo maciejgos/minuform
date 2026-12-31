@@ -111,7 +111,7 @@ export function timerService(db: Database, clock = Date.now) {
       }, { isolationLevel: "repeatable read", accessMode: "read only" });
     },
 
-    async execute(userId: string, workspaceId: string, key: string, body: unknown, replay?: Pick<SyncMutation, "occurredAtMs" | "entryId" | "sessionId" | "expectedRate">): Promise<TimerResult> {
+    async execute(userId: string, workspaceId: string, key: string, body: unknown, replay?: Pick<SyncMutation, "occurredAtMs" | "entryId" | "sessionId" | "expectedRate">, nonBillableOnly = false): Promise<TimerResult> {
       const command = parseCommand(body);
       if (!command || !uuid.test(key)) return failure("validation", "Invalid timer command or idempotency key.");
       if (replay && (!Number.isSafeInteger(replay.occurredAtMs) || replay.occurredAtMs < 0 ||
@@ -178,6 +178,8 @@ export function timerService(db: Database, clock = Date.now) {
             return failure("stale_version", "The active timer changed. Refresh and retry.");
           }
 
+          if (nonBillableOnly && active?.category.billable) return failure("validation", "Manage billable timers in Minuform.");
+
           let next: TimerSession | null = active;
           let entry: TimerEntry | undefined;
           if (active && command.action !== "start") {
@@ -206,6 +208,7 @@ export function timerService(db: Database, clock = Date.now) {
             const revisions = await catalogHistory(tx, workspaceId);
             const category = resolveWorkCategory(revisions, replay ? now : Infinity, command.projectId, command.taskId);
             if (!category) return failure("validation", "Choose an active project and a task belonging to it.");
+            if (nonBillableOnly && category.billable) return failure("validation", "Manage billable timers in Minuform.");
             if (expectedRate !== undefined && !sameRate(expectedRate, category.rate)) {
               return failure("stale_version", "The rate changed while this Mac was offline. Review the saved time and its rate.");
             }

@@ -71,6 +71,13 @@
       "when": 1798658369642,
       "tag": "0009_agent_refresh",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798714860142,
+      "tag": "0010_agent_actions",
+      "breakpoints": true
     }
   ]
 }

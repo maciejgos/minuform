@@ -1,3 +1,4 @@
+import { reviewAction } from "../src/agent-actions.ts";
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import test from "node:test";
@@ -237,7 +238,7 @@ test("agent REST and stateless MCP share live scoped authorization and a read-on
   assert.equal((await call({}, op)).status, 401);
 });
 
-test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only MCP", async t => {
+test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approval for optional writes", async t => {
   const origin = "https://synthetic.example";
   Object.assign(process.env, { NODE_ENV: "test", MINUFORM_PUBLIC_ORIGIN: origin,
     AGENT_CLIENT_ID: chatGPT.client, AGENT_REDIRECT_URI: chatGPT.redirect });
@@ -371,8 +372,8 @@ test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only 
     assert.equal((await refresh(winner.refresh_token)).status, 400);
     assert.equal((await refresh(refresh_token)).status, 400);
 
-    async function mint(legacy?: "handle" | "code") {
-      const page = await begin();
+    async function mint(legacy?: "handle" | "code", scope = "projects:read") {
+      const page = await begin({ scope });
       const consent = (await page.text()).match(/name="consent" value="([^"]+)"/)?.[1];
       assert.ok(consent);
       if (legacy === "handle") {
@@ -403,6 +404,85 @@ test("synthetic pilot pins ChatGPT metadata, issuer, callback and projects-only 
     assert.equal((await post("revoke", { client_id: chatGPT.client, token: revocable.refresh_token })).status, 200);
     assert.equal((await call("list_trackable_projects", revocable.access_token)).status, 401);
     assert.equal((await refresh(revocable.refresh_token)).status, 400);
+    const old = await mint();
+    process.env.AGENT_CHATGPT_WRITES = "enabled";
+    t.after(() => { delete process.env.AGENT_CHATGPT_WRITES; });
+    assert.equal((await call("create_client", old.access_token)).status, 404);
+    assert.equal((await refresh(old.refresh_token, { scope: "projects:read clients:create" })).status, 400);
+    const writer = await mint(undefined, "projects:read clients:read timer:read clients:create projects:create timer:start timer:stop");
+    assert.equal((await call("export_csv", writer.access_token)).status, 404);
+
+    async function propose(name: string, args: Record<string, unknown>, bearer = writer.access_token) {
+      const request = new Request(origin + "/mcp", { method: "POST",
+        headers: { ...headers, authorization: "Bearer " + bearer, "content-type": "application/json",
+          accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }) });
+      return agentRequest(request, () => db, "/mcp");
+    }
+    const get = (id: string, browser = secret) => reviewAction(new Request(origin + "/agent/actions/" + id), () => db, id, browser);
+    async function confirmation(id: string) {
+      const page = await get(id);
+      assert.equal(page.status, 200);
+      const proof = (await page.text()).match(/name="confirmation" value="([^"]+)"/)?.[1];
+      assert.ok(proof);
+      return proof;
+    }
+    const approve = (id: string, proof: string, from = origin) => reviewAction(new Request(origin + "/agent/actions/" + id, {
+      method: "POST", headers: { origin: from }, body: new URLSearchParams({ decision: "approve", confirmation: proof }),
+    }), () => db, id, secret);
+    const createClient = { requestId: randomUUID(), name: "<Synthetic & client>" };
+    const clientReply = (await (await propose("create_client", createClient)).json()).result.structuredContent;
+    assert.equal(clientReply.approvalUrl, origin + "/agent/actions/" + createClient.requestId);
+    assert.equal((await (await propose("create_client", createClient)).json()).result.structuredContent.approvalUrl, clientReply.approvalUrl);
+    assert.equal((await (await propose("create_client", { ...createClient, name: "Changed" })).json()).result.isError, true);
+    assert.equal((await (await propose("create_client", { ...createClient, workspaceId: randomUUID() })).json()).result.isError, true);
+    const review = await get(createClient.requestId);
+    assert.match(await review.text(), /&lt;Synthetic &amp; client&gt;/);
+    assert.deepEqual((await (await call("list_clients", writer.access_token)).json()).result.structuredContent.clients, []);
+    const stranger = await auth.complete("https://accounts.google.com", randomUUID(), null);
+    const strangerAccount = await auth.current(stranger.secret, "web");
+    t.after(async () => {
+      const other = connectDatabase(process.env.DATABASE_URL!);
+      try {
+        await other.db.delete(workspaces).where(eq(workspaces.id, strangerAccount!.workspaceId));
+        await other.db.delete(users).where(eq(users.id, strangerAccount!.userId));
+      } finally { await other.close(); }
+    });
+    assert.equal((await get(createClient.requestId, stranger.secret)).status, 404);
+    const clientProof = await confirmation(createClient.requestId);
+    assert.equal((await approve(createClient.requestId, clientProof, "https://other.example")).status, 403);
+    assert.equal((await approve(createClient.requestId, "invalid")).status, 409);
+    assert.deepEqual((await Promise.all([approve(createClient.requestId, clientProof), approve(createClient.requestId, clientProof)]))
+      .map(r => r.status), [200, 200]);
+    assert.equal((await (await call("list_clients", writer.access_token)).json()).result.structuredContent.clients.length, 1);
+
+    const duplicateId = randomUUID();
+    await propose("create_client", { ...createClient, requestId: duplicateId });
+    assert.equal((await approve(duplicateId, await confirmation(duplicateId))).status, 409);
+    const projectId = randomUUID();
+    await propose("create_project", { requestId: projectId, name: "Synthetic human project", clientId: createClient.requestId });
+    assert.equal((await approve(projectId, await confirmation(projectId))).status, 200);
+    const startId = randomUUID();
+    await propose("start_timer", { requestId: startId, projectId });
+    assert.equal((await (await call("read_timer", writer.access_token)).json()).result.structuredContent.active, null);
+    const startProof = await confirmation(startId);
+    assert.equal((await approve(startId, startProof)).status, 200);
+    const active = (await (await call("read_timer", writer.access_token)).json()).result.structuredContent.active;
+    assert.equal(active.projectId, projectId);
+    const staleId = randomUUID();
+    await propose("stop_timer", { requestId: staleId, sessionId: active.sessionId, version: active.version + 1 });
+    assert.equal((await get(staleId)).status, 409);
+    const stopId = randomUUID();
+    await propose("stop_timer", { requestId: stopId, sessionId: active.sessionId, version: active.version });
+    const stopProof = await confirmation(stopId);
+    assert.deepEqual((await Promise.all([approve(stopId, stopProof), approve(stopId, stopProof)])).map(r => r.status), [200, 200]);
+    assert.equal((await (await call("read_timer", writer.access_token)).json()).result.structuredContent.active, null);
+    const result = (await (await propose("stop_timer", { requestId: stopId, sessionId: active.sessionId,
+      version: active.version })).json()).result.structuredContent.result;
+    assert.ok(result.entryId);
+    delete process.env.AGENT_CHATGPT_WRITES;
+    assert.equal((await refresh(writer.refresh_token)).status, 400);
+    assert.equal((await call("list_trackable_projects", old.access_token)).status, 200);
     const end = await mint();
     const session = await auth.authenticatedSession(secret, "web");
     assert.ok(session);

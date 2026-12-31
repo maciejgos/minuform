@@ -36,7 +36,7 @@ export async function runOperation(db: Database, grant: {
     if (!empty.safeParse(input).success) return 400;
     const result = await timer.read(userId, workspaceId);
     if ("error" in result) return 403;
-    return { active: result.active && { projectId: result.active.category.projectId, elapsedMs: result.elapsedMs,
+    return { active: result.active && { projectId: result.active.category.projectId, sessionId: result.active.id, version: result.active.version, elapsedMs: result.elapsedMs,
       paused: result.active.journal.openSinceMs === null } };
   }
   if (name === "propose_entry") {
