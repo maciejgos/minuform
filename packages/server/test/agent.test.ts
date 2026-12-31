@@ -507,8 +507,9 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.ok([200, 404].includes(approvedRace.status));
     assert.equal(revokedRace.status, 200);
     assert.equal((await approve(raceId, raceProof)).status, 404);
+    const stillValid = await mint(undefined, "projects:read clients:create");
     delete process.env.AGENT_CHATGPT_WRITES;
-    assert.equal((await refresh(writer.refresh_token)).status, 400);
+    assert.equal((await refresh(stillValid.refresh_token)).status, 400);
     assert.equal((await call("list_trackable_projects", old.access_token)).status, 200);
     const end = await mint();
     const session = await auth.authenticatedSession(secret, "web");
