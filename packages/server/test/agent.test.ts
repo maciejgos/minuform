@@ -433,20 +433,46 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.deepEqual(denied._meta["mcp/www_authenticate"], [challenge]);
     assert.equal(denied.structuredContent, undefined);
     await db.update(agentGrants).set({ expiresAt: new Date(1) }).where(eq(agentGrants.tokenHash, digest(short.access_token)));
-    const unauthenticated = await agentRequest(new Request(origin + "/mcp", {
-      method: "POST", headers: { ...headers, "content-type": "application/json" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }),
+    const discoveryRequest = (method: string, authorization?: string) => agentRequest(new Request(origin + "/mcp", {
+      method: "POST", headers: { ...headers, "content-type": "application/json",
+        ...(authorization === undefined ? {} : { authorization }) },
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method }),
     }), () => db, "/mcp");
-    assert.equal(unauthenticated.status, 401);
-    assert.match(unauthenticated.headers.get("WWW-Authenticate")!, /scope="projects:read"/);
-    assert.equal((await call(undefined, short.access_token)).status, 401);
+    const pilotScope = "projects:read clients:read timer:read clients:create projects:create timer:start timer:stop";
+    let freshScope = "";
+    for (const method of ["initialize", "tools/list"]) {
+      const response = await discoveryRequest(method);
+      assert.equal(response.status, 401);
+      assert.deepEqual(await response.json(), { error: 401 });
+      freshScope = response.headers.get("WWW-Authenticate")!.match(/scope="([^"]+)"/)![1];
+      assert.equal(freshScope, pilotScope);
+    }
+    const invalid = await discoveryRequest("initialize", "Bearer invalid");
+    assert.equal(invalid.status, 401);
+    assert.match(invalid.headers.get("WWW-Authenticate")!, /scope="projects:read".*invalid_token/);
+    const expired = await call(undefined, short.access_token);
+    assert.equal(expired.status, 401);
+    assert.match(expired.headers.get("WWW-Authenticate")!, /scope="projects:read".*invalid_token/);
+    delete process.env.AGENT_CHATGPT_WRITES;
+    assert.match((await discoveryRequest("initialize")).headers.get("WWW-Authenticate")!, /scope="projects:read"/);
+    assert.equal((await begin({ scope: freshScope })).status, 400);
+    process.env.AGENT_CHATGPT_WRITES = "enabled";
+    assert.equal((await begin({ scope: freshScope + " csv:read" })).status, 400);
+    const refusal = (await (await begin({ scope: freshScope })).text()).match(/name="consent" value="([^"]+)"/)![1];
+    const refused = await post("authorize", { decision: "deny", consent: refusal });
+    assert.equal(refused.status, 303);
+    const refusedRedirect = new URL(refused.headers.get("location")!);
+    assert.equal(refusedRedirect.searchParams.get("error"), "access_denied");
+    assert.equal(refusedRedirect.searchParams.has("code"), false);
+    assert.equal((await post("authorize", { decision: "allow", consent: refusal })).status, 400);
     const targeted = await call("create_client", short.access_token);
     assert.equal(targeted.status, 401);
     assert.match(targeted.headers.get("WWW-Authenticate")!, /scope="clients:create".*invalid_token/);
     const stepped = await mint(undefined, requested);
     assert.equal((await (await call("create_client", old.access_token)).json()).result.isError, true);
     assert.equal((await refresh(old.refresh_token, { scope: "projects:read clients:create" })).status, 400);
-    const writer = await mint(undefined, "projects:read clients:read timer:read clients:create projects:create timer:start timer:stop");
+    const writer = await mint(undefined, freshScope);
+    assert.equal(writer.scope, freshScope);
     assert.equal((await call("export_csv", writer.access_token)).status, 404);
     const listed = (await (await call(undefined, writer.access_token)).json()).result.tools;
     assert.deepEqual(listed.map((t: {name: string}) => t.name).sort(),
