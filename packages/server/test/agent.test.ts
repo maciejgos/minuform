@@ -417,7 +417,7 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.deepEqual(create.securitySchemes, [{type: "oauth2", scopes: ["clients:create"]}]);
     assert.deepEqual(create._meta.securitySchemes, create.securitySchemes);
     const missing = await call("create_client", old.access_token);
-    assert.equal(missing.status, 403);
+    assert.equal(missing.status, 200);
     const challenge = missing.headers.get("WWW-Authenticate")!;
     assert.match(challenge, /error="insufficient_scope"/);
     const requested = challenge.match(/scope="([^"]+)"/)?.[1];
@@ -438,8 +438,8 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
     assert.equal(targeted.status, 401);
     assert.match(targeted.headers.get("WWW-Authenticate")!, /scope="clients:create".*invalid_token/);
     const stepped = await mint(undefined, requested);
-    assert.equal((await call("start_timer", stepped.access_token)).status, 403);
-    assert.equal((await call("create_client", old.access_token)).status, 403);
+    assert.equal((await (await call("start_timer", stepped.access_token)).json()).result.isError, true);
+    assert.equal((await (await call("create_client", old.access_token)).json()).result.isError, true);
     assert.equal((await refresh(old.refresh_token, { scope: "projects:read clients:create" })).status, 400);
     const writer = await mint(undefined, "projects:read clients:read timer:read clients:create projects:create timer:start timer:stop");
     assert.equal((await call("export_csv", writer.access_token)).status, 404);
@@ -455,7 +455,7 @@ test("synthetic ChatGPT pilot pins OAuth, rotates grants and requires web approv
       return agentRequest(request, () => db, "/mcp");
     }
     const limitedArgs = { requestId: randomUUID(), name: "Scoped fixture" };
-    assert.equal((await propose("create_client", limitedArgs, old.access_token)).status, 403);
+    assert.equal((await (await propose("create_client", limitedArgs, old.access_token)).json()).result.isError, true);
     assert.equal((await db.select().from(agentActions).where(eq(agentActions.id, limitedArgs.requestId))).length, 0);
     const scoped = (await (await propose("create_client", limitedArgs, stepped.access_token)).json()).result.structuredContent;
     assert.equal(scoped.approvalUrl, origin + "/agent/actions/" + limitedArgs.requestId);

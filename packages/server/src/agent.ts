@@ -76,8 +76,8 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       const name = params.name as Tool;
       if (config.pinned && approved.includes(name) && !permitted.includes(name)) {
-        // MCP clients can use the HTTP challenge; OpenAI hosts also recognize
-        // the same challenge mirrored in the tool result.
+        // ChatGPT needs the challenge as a tool result. A transport 403 can
+        // intercept it and try refreshing the original, narrower grant.
         const requested = [...grant.scopes, tools[name][0]].join(" ");
         stepUp = challenge + ', error="insufficient_scope", error_description="Approve the required Minuform permission", scope="' + requested + '"';
         return { isError: true, content: [{ type: "text", text: "Approve the required Minuform permission." }],
@@ -96,10 +96,7 @@ export async function agentRequest(request: Request, getDatabase: () => Database
     try {
       const response = await transport.handleRequest(request, { parsedBody: body });
       response.headers.set("Cache-Control", "no-store");
-      if (stepUp) {
-        response.headers.set("WWW-Authenticate", stepUp);
-        return new Response(response.body, { status: 403, headers: response.headers });
-      }
+      if (stepUp) response.headers.set("WWW-Authenticate", stepUp);
       return response;
     } finally { await server.close(); }
   } catch { return fail(503); }
